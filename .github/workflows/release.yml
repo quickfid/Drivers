@@ -1,8 +1,6 @@
 name: DD-Turnip release
 
 on:
-  schedule:
-    - cron: '0 12 * * 3'
   workflow_dispatch:
     inputs:
       hotfix:
@@ -192,21 +190,6 @@ jobs:
             || gh release create "$TAG" "dist/$TAG.zip" "dist/$TAG.zip.sha256" "dist/$TAG-source.tar.xz" \
               "dist/$EMU.zip" "dist/$EMU.zip.sha256" --repo "$GITHUB_REPOSITORY" \
               --target "$GITHUB_SHA" --title "DD-Turnip v$VERSION" --notes-file notes.md "${flags[@]}"
-      - name: Publish to Drivers-CI
-        if: env.PRERELEASE != 'true' && env.PUBLISH == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.DRIVERS_CI_TOKEN }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$GH_TOKEN" ]]; then
-            echo "::error::DRIVERS_CI_TOKEN is not set, so $TAG was not published to Droid-Deck/Drivers-CI"
-            exit 1
-          fi
-          gh release view "$TAG" --repo Droid-Deck/Drivers-CI >/dev/null 2>&1 \
-            || gh release create "$TAG" "dist/$TAG.zip" "dist/$TAG.zip.sha256" "dist/$TAG-source.tar.xz" --repo Droid-Deck/Drivers-CI \
-              --target main --title "DD-Turnip v$VERSION" --notes-file notes.md --latest
 
   report:
     needs: [prepare, build, release]
