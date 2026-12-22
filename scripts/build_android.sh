@@ -3,7 +3,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 mesa=$(cd "$1" && pwd)
 ndk="${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to an Android NDK}/toolchains/llvm/prebuilt/linux-x86_64/bin"
-api=34
+api=31
 work="$root/work/android"
 out="$root/out/android"
 rm -rf "$work" "$out"
@@ -38,10 +38,11 @@ c_ld = '$ndk/ld.lld'
 cpp_ld = '$ndk/ld.lld'
 INI
 
-flags="-D__ANDROID__ -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
-CFLAGS="$flags" CXXFLAGS="$flags" meson setup "$work/build" "$work/mesa" \
+cflags="-D__ANDROID__ -O3 -march=armv8.2-a+fp16+dotprod -mtune=cortex-x2 -fno-plt -fno-math-errno -fno-trapping-math -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
+CFLAGS="$cflags" CXXFLAGS="$cflags -fno-rtti" meson setup "$work/build" "$work/mesa" \
   --cross-file "$work/cross.ini" --native-file "$work/native.ini" --prefix "$work/install" \
-  -Dbuildtype=release -Dstrip=true -Dplatforms=android -Dplatform-sdk-version=36 -Dandroid-stub=true \
+  -Dbuildtype=release -Db_ndebug=true -Db_lto=true -Db_lto_mode=thin -Dstrip=true \
+  -Dplatforms=android -Dplatform-sdk-version=36 -Dandroid-stub=true \
   -Dandroid-libbacktrace=disabled -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dvulkan-beta=true \
   -Dfreedreno-kmds=kgsl -Degl=disabled -Dvideo-codecs=
 ninja -C "$work/build" -j "${BUILD_JOBS:-$(nproc)}" install
