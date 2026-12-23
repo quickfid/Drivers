@@ -2,14 +2,15 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 mesa=$(cd "$1" && pwd)
+target=${2:-android}
 ndk="${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to an Android NDK}/toolchains/llvm/prebuilt/linux-x86_64/bin"
 api=31
-work="$root/work/android"
-out="$root/out/android"
+work="$root/work/$target"
+out="$root/out/$target"
 rm -rf "$work" "$out"
 mkdir -p "$work" "$out"
 git -c advice.detachedHead=false clone -q --shared "$mesa" "$work/mesa"
-python3 "$root/scripts/apply_patches.py" android "$work/mesa" 2>&1 | tee "$work/patch.log"
+python3 "$root/scripts/apply_patches.py" "$target" "$work/mesa" 2>&1 | tee "$work/patch.log"
 
 cat > "$work/cross.ini" <<INI
 [binaries]
@@ -41,7 +42,7 @@ INI
 cflags="-D__ANDROID__ -O3 -march=armv8.2-a+fp16+dotprod -mtune=cortex-x2 -fno-plt -fno-math-errno -fno-trapping-math -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
 CFLAGS="$cflags" CXXFLAGS="$cflags -fno-rtti" meson setup "$work/build" "$work/mesa" \
   --cross-file "$work/cross.ini" --native-file "$work/native.ini" --prefix "$work/install" \
-  -Dbuildtype=release -Db_ndebug=true -Db_lto=true -Db_lto_mode=thin -Dstrip=true \
+  -Dbuildtype=release -Db_ndebug=true -Dstrip=true \
   -Dplatforms=android -Dplatform-sdk-version=36 -Dandroid-stub=true \
   -Dandroid-libbacktrace=disabled -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dvulkan-beta=true \
   -Dfreedreno-kmds=kgsl -Degl=disabled -Dvideo-codecs=

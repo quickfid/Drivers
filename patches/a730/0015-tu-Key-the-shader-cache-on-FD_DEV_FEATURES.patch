@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: quickfid <quickfid@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 07:32:06 +0000
+Subject: [PATCH 15/15] tu: Key the shader cache on FD_DEV_FEATURES
+
+FD_DEV_FEATURES overrides device properties the compiler reads, such as
+has_early_preamble, but shaders cached without it were still used, so
+switching a property had no effect until the cache was cleared.
+---
+ src/freedreno/vulkan/tu_device.cc | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 645c3017..f6c068c3 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -125,6 +125,12 @@ tu_device_get_cache_uuid(struct tu_physical_device *device, void *uuid)
+    _mesa_blake3_update(&ctx, &device->uche_trap_base, sizeof(device->uche_trap_base));
+    _mesa_blake3_update(&ctx, &device->compiler_options,
+                        sizeof(device->compiler_options));
++
++   /* FD_DEV_FEATURES can change what the compiler emits. */
++   const char *dev_features = debug_get_option("FD_DEV_FEATURES", NULL);
++   if (dev_features)
++      _mesa_blake3_update(&ctx, dev_features, strlen(dev_features));
++
+    _mesa_blake3_final(&ctx, blake3);
+ 
+    memcpy(uuid, blake3, VK_UUID_SIZE);

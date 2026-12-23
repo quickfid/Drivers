@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Dhruv Mark Collins <mark@igalia.com>
+Date: Sun, 8 Nov 2026 20:36:37 +0000
+Subject: [PATCH 03/15] tu/autotune: Order dropping an RP history reference
+ before its reaping
+
+Dropping a reference to an RP history decrements its reference count
+with relaxed ordering, and the reaper erases a history once it loads a
+reference count of zero, also with relaxed ordering. Nothing ordered
+the accesses made through the reference, such as the store of its last
+use right before the decrement, before the erase, so on a weakly
+ordered CPU they could land after the history was freed.
+
+Make the decrement a release and the reaper's final check an acquire.
+
+Fixes: 40ffc052aff ("tu: Rewrite autotune in C++")
+Signed-off-by: Dhruv Mark Collins <mark@igalia.com>
+Assisted-by: LLM
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46099>
+(cherry picked from commit 82faea4f58cb62e9ea491569e7bddb797e9fca51)
+---
+ src/freedreno/vulkan/tu_autotune.cc | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index c7551c16..63e096e1 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -1366,7 +1366,9 @@ tu_autotune::rp_history_handle::~rp_history_handle()
+       return;
+ 
+    history->last_use_ts.store(os_time_get_nano(), std::memory_order_relaxed);
+-   ASSERTED uint32_t old_refcount = history->refcount.fetch_sub(1, std::memory_order_relaxed);
++
++   /* Release, so that the reaper can't free the history before the accesses through this handle. */
++   ASSERTED uint32_t old_refcount = history->refcount.fetch_sub(1, std::memory_order_release);
+    assert(old_refcount != 0); /* Underflow check. */
+ }
+ 
+@@ -1450,7 +1452,7 @@ tu_autotune::reap_old_rp_histories()
+ 
+    for (auto it = candidates.begin(); it != partition_end; ++it) {
+       rp_history &history = (*it)->second;
+-      if (history.refcount.load(std::memory_order_relaxed) == 0) {
++      if (history.refcount.load(std::memory_order_acquire) == 0) {
+          at_log_base("reaping RP history %016" PRIx64, history.hash);
+          rp_histories.erase(*it);
+       }

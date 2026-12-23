@@ -85,6 +85,22 @@ Corresponding Source is the release's `DD-Turnip-vX.Y.Z-source.tar.xz`. The pack
 fields follow the Adrenotools driver package format by [bylaws](https://github.com/bylaws/libadrenotools)
 (`tools/ADPKG.md`) and the `meta.json` fields emulator driver installers read.
 
+## DD-Turnip-A730
+
+A separate Android build for Adreno 730 (Snapdragon 8 and 8+ Gen 1), made for Peanuts Native. It does not follow Mesa
+main: `patches/a730/mesa-commit` pins the Mesa commit of Turnip 27.0.0-R2, because Peanuts Native reports striped
+pictures on Adreno 7xx with the later 27.0.0-R3. `patches/a730/series.json` lists its patches: upstream fixes that matter
+on A7xx gen1, backported, plus the parts of the main patch set this GPU needs.
+
+`a730.yml` builds it on manual dispatch. The run's `DD-Turnip-A730-v1.0.N` artifact is the driver zip, ready to install.
+
+Early preamble stays off by default, as in the main series. To try it, set
+`FD_DEV_FEATURES=has_early_preamble=1`; the shader cache is keyed on that variable.
+
+```sh
+gh workflow run a730.yml
+```
+
 ## Patch set
 
 `patches/series.json` lists every patch in order, with its targets and a summary. The same file drives the

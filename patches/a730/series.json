@@ -1,0 +1,156 @@
+[
+  {
+    "file": "a730/0001-tu-Fix-tu_descriptor_set-UAF-in-tu_descriptor_set_cr.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Fix a use after free when a descriptor pool is exhausted (Mesa 09a0d20517)"
+  },
+  {
+    "file": "a730/0002-tu-Fix-descriptor-set-alignment-after-descriptor-poo.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Keep descriptor sets 64-byte aligned after vkResetDescriptorPool, so the GPU no longer reads descriptors from the wrong address (Mesa cd38201df6)"
+  },
+  {
+    "file": "a730/0003-tu-autotune-Order-dropping-an-RP-history-reference-b.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Order the last use of an autotuner history before another thread frees it (Mesa 82faea4f58)"
+  },
+  {
+    "file": "a730/0004-tu-autotune-Take-one-RP-history-reference-per-RP-dec.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Hold the autotuner history for the whole decision, so it is not freed in between; also fewer atomics per render pass (Mesa 7c9b2268a8)"
+  },
+  {
+    "file": "a730/0005-tu-kgsl-Fix-single-queue-timestamp-waits-in-wait_any.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Wait on the KGSL timestamp directly instead of polling an empty fd list (Mesa baa85bd078)"
+  },
+  {
+    "file": "a730/0006-ir3-fix-is_ss_producer-for-non-ALU-instruction-writi.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Wait for results of non-ALU instructions that write uniform registers (Mesa 5d98609859)"
+  },
+  {
+    "file": "a730/0007-ir3-fix-is_-ss-sy-_producer-for-local-atomics.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Wait for results of local atomics (Mesa 046f0aea54)"
+  },
+  {
+    "file": "a730/0008-ir3-Renormalize-1-bit-results-of-shfl-movs-and-read_.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Keep booleans from subgroup shuffles and reads valid (Mesa 9b0a38cabb)"
+  },
+  {
+    "file": "a730/0009-ir3-legalize-keep-ss-sy-of-jumps-removed-by-opt_jump.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Keep the wait flags of a jump that is optimized away, so shader inputs loaded before a barrier are ready (Mesa a4a7807c0c)"
+  },
+  {
+    "file": "a730/0010-ir3-ra-compare-reloaded-defs-when-merging-live-in-pr.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Compare the right definitions when predicates are reloaded (Mesa 7e40a35059)"
+  },
+  {
+    "file": "a730/0011-tu-Skip-dynamic-descriptor-copies-on-purely-static-b.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Skip copying dynamic descriptors on binds that have none, less CPU work per draw (Mesa a1715ff760)"
+  },
+  {
+    "file": "a730/0012-ir3-Implement-QCTDD07824087-quirk-on-a7xx-gen1.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "A7xx gen1: do not give a half and a full alias register the same number in one texture instruction, which returned wrong texture results (Mesa 51310ddae8)"
+  },
+  {
+    "file": "a730/0013-ir3-Set-the-descriptor-prefetch-limit-per-GPU-and-pe.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Descriptor prefetch limits per GPU and stage; A7xx gen1 uses 4 / 8 / 16 as measured on Adreno 725 instead of 32 (Mesa 8d91b02391)"
+  },
+  {
+    "file": "a730/0014-tu-Use-SUBPASS_FENCE-only-on-a7xx-gen2.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "A7xx gen1: the GPU has no SUBPASS_FENCE event, so invalidate the cache instead; input attachments and feedback loops read stale tile memory before (Mesa b3068ad7f0)"
+  },
+  {
+    "file": "a730/0015-tu-Key-the-shader-cache-on-FD_DEV_FEATURES.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Key the shader cache on FD_DEV_FEATURES, so switching a device property takes effect without clearing the cache"
+  },
+  {
+    "file": "scripts/gralloc_ubwc_detect.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Detect UBWC gralloc buffers without the legacy gmsm header newer Qualcomm gralloc no longer writes"
+  },
+  {
+    "file": "scripts/apply_a7xx_gen1_quirks.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Disable early preamble and scalar predicates on A720 / A725 / A730"
+  },
+  {
+    "file": "scripts/add_aimapper_gralloc.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "IMapper5 stable-C gralloc backend loaded as an SP-HAL (by Leb-Sun)"
+  },
+  {
+    "file": "scripts/add_ubwc_swapchain_usage.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Request UBWC-compressed swapchain buffers through the AHB usage answer (by Leb-Sun)"
+  },
+  {
+    "file": "scripts/autotune_bandwidth.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "GMEM autotuner bandwidth multiplier 11 -> 10"
+  },
+  {
+    "file": "scripts/android_ndk_compat.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Android stub and warning adjustments for the NDK clang cross build"
+  },
+  {
+    "file": "tu/0009-tu-reemit-draw-state-left-by-static-pipeline.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Re-emit a draw state from dynamic state when the bound pipeline stops setting it statically, so blend constants and similar values are not left at the previous pipeline's zeros (ARMSX2 Turnip by Brian Degenhardt)"
+  }
+]
