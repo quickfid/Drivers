@@ -5,8 +5,15 @@ mesa=$(cd "$1" && pwd)
 target=${2:-android}
 ndk="${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to an Android NDK}/toolchains/llvm/prebuilt/linux-x86_64/bin"
 api=31
-work="$root/work/$target"
-out="$root/out/$target"
+variant=$target
+lto=()
+# Mesa refuses LTO because it hides bugs, so packages built with it need one without it next to them.
+if [[ "${LTO:-0}" == 1 ]]; then
+  variant="$target-lto"
+  lto=(-Db_lto=true -Dallow-broken-lto=true)
+fi
+work="$root/work/$variant"
+out="$root/out/$variant"
 rm -rf "$work" "$out"
 mkdir -p "$work" "$out"
 git -c advice.detachedHead=false clone -q --shared "$mesa" "$work/mesa"
@@ -42,7 +49,7 @@ INI
 cflags="-D__ANDROID__ -O3 -march=armv8.2-a+fp16+dotprod -mtune=cortex-x2 -fno-plt -fno-math-errno -fno-trapping-math -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
 CFLAGS="$cflags" CXXFLAGS="$cflags -fno-rtti" meson setup "$work/build" "$work/mesa" \
   --cross-file "$work/cross.ini" --native-file "$work/native.ini" --prefix "$work/install" \
-  -Dbuildtype=release -Db_ndebug=true -Dstrip=true \
+  -Dbuildtype=release -Db_ndebug=true -Dstrip=true "${lto[@]}" \
   -Dplatforms=android -Dplatform-sdk-version=36 -Dandroid-stub=true \
   -Dandroid-libbacktrace=disabled -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dvulkan-beta=true \
   -Dfreedreno-kmds=kgsl -Degl=disabled -Dvideo-codecs=

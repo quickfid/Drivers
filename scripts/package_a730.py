@@ -8,20 +8,27 @@ from apply_patches import PATCHES
 from package_bundle import LIBRARY, MESA_URL, adrenotools_meta, fail, flat_license_name, license_files, verify, write_zip
 
 PREFIX = 'DD-Turnip-A730-v'
+# Variant: (directory under out/, end of the package name, end of the driver name)
+VARIANTS = {'lto': ('a730-lto', '', ''), 'nolto': ('a730', '-noLTO', ' (no LTO)')}
 
 
 def mesa_commit():
     return (PATCHES / 'a730' / 'mesa-commit').read_text().strip()
 
 
-def a730_files(version, mesa_version, library, api, licenses, repo, recipe):
+def package_name(version, variant):
+    return f'{PREFIX}{version}{VARIANTS[variant][1]}.zip'
+
+
+def a730_files(version, mesa_version, library, api, licenses, repo, recipe, variant='lto'):
     commit = mesa_commit()
-    meta = adrenotools_meta(f'DD-Turnip A730 v{version}',
+    meta = adrenotools_meta(f'DD-Turnip A730 v{version}{VARIANTS[variant][2]}',
                             f'Turnip for Adreno 730 (Snapdragon 8/8+ Gen 1), Mesa {mesa_version} ({commit[:10]})', version, api)
-    notice = f'''{PREFIX}{version}
+    built = 'with' if variant == 'lto' else 'without'
+    notice = f'''{PREFIX}{version}{VARIANTS[variant][1]}
 
 Turnip, the Mesa freedreno Vulkan driver, for Adreno 730, built from Mesa {mesa_version} at {commit}
-with the DD-Turnip A730 patch series (patches/a730/series.json).
+with the DD-Turnip A730 patch series (patches/a730/series.json), {built} link-time optimization.
 
 Source: Mesa at {MESA_URL}/-/tree/{commit}
 and the patches and build scripts at https://github.com/{repo}/tree/{recipe}
@@ -44,21 +51,22 @@ def main():
     parser.add_argument('--mesa-src', type=Path, required=True)
     parser.add_argument('--repo', required=True)
     parser.add_argument('--recipe', required=True)
+    parser.add_argument('--variant', choices=VARIANTS, default='lto')
     parser.add_argument('--out', type=Path, default=Path('out'))
     parser.add_argument('--dist', type=Path, default=Path('dist'))
     args = parser.parse_args()
     if not re.fullmatch(r'\d+\.\d+\.\d+', args.version):
         fail(f'bad version {args.version}')
-    source = args.out / 'a730'
+    source = args.out / VARIANTS[args.variant][0]
     built_from = (source / 'mesa-commit').read_text().strip()
     if built_from != mesa_commit():
         fail(f'a730 was built from Mesa {built_from}, expected {mesa_commit()}')
     digest, api = verify('android', source / LIBRARY)
     mesa_version = (args.mesa_src / 'VERSION').read_text().strip()
     args.dist.mkdir(parents=True, exist_ok=True)
-    package = args.dist / f'{PREFIX}{args.version}.zip'
+    package = args.dist / package_name(args.version, args.variant)
     write_zip(package, a730_files(args.version, mesa_version, (source / LIBRARY).read_bytes(), api,
-                                  license_files(args.mesa_src), args.repo, args.recipe))
+                                  license_files(args.mesa_src), args.repo, args.recipe, args.variant))
     print(f'{package} minApi {api}, library sha256 {digest}')
 
 

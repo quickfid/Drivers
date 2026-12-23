@@ -92,7 +92,19 @@ main: `patches/a730/mesa-commit` pins the Mesa commit of Turnip 27.0.0-R2, becau
 pictures on Adreno 7xx with the later 27.0.0-R3. `patches/a730/series.json` lists its patches: upstream fixes that matter
 on A7xx gen1, backported, plus the parts of the main patch set this GPU needs.
 
-`a730.yml` builds it on manual dispatch. The run's `DD-Turnip-A730-v1.0.N` artifact is the driver zip, ready to install.
+`a730.yml` builds it on manual dispatch and publishes the pre-release `DD-Turnip-A730-v1.0.N` with two driver zips from
+the same code. `DD-Turnip-A730-v1.0.N.zip` is built with link-time optimization, `DD-Turnip-A730-v1.0.N-noLTO.zip`
+without. Mesa does not support LTO builds because their bugs are hard to trace, so if the first one crashes or draws
+wrong, try the second before looking for a cause in the patches. `-f publish=false` only builds.
+
+`scripts/a730_notes.py` writes the release notes: `patches/a730/release-notes.md`, then every patch of the series from its
+`ru` text. Patches with the newest `added_after` version are listed as new.
+
+The series leaves the choice between GMEM and sysmem to Mesa's autotuner: no bandwidth multiplier, and no generic clear,
+which v1.0.4 had. A pass that samples what it draws is the exception, it must not use GMEM.
+
+Some patches come from [Turnip Duo](https://github.com/chendo24/turnip-adreno722-duo) (Adreno 722, MIT license), ported
+to this Mesa. Their headers name the original file.
 
 Three patches come from Mesa MR 45752, which is not merged upstream yet: they fix GPU faults and wrong rendering its
 author found on Adreno 725, the same generation. Drop them when `mesa-commit` moves to a Mesa that has them.
