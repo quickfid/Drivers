@@ -105,6 +105,69 @@
     "summary": "Key the shader cache on FD_DEV_FEATURES, so switching a device property takes effect without clearing the cache"
   },
   {
+    "file": "a730/0016-tu-Enable-generic-clear-on-all-A7XX.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Clear attachments with the GPU's own clear event as on Adreno 750, like the Qualcomm driver; checked upstream on Adreno 725 and 740 (Mesa 7a43431e65)"
+  },
+  {
+    "file": "a730/0017-tu-lrz-Disable-LRZ-write-when-FS-reads-input-attachm.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Do not write LRZ when a fragment shader reads input attachments, so draws whose result is read later are not culled (Mesa cc3586074d)"
+  },
+  {
+    "file": "a730/0018-tu-Wait-for-pending-occlusion-query-writes-before-re.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Wait for pending occlusion results before a query reset, so a late write no longer overwrites it (Mesa 98d1136247)"
+  },
+  {
+    "file": "a730/0019-tu-WFI-before-reading-registers-that-were-just-writt.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Wait for idle before reading registers that were just written, in GMEM stores and transform feedback (Mesa 1c87c60187)"
+  },
+  {
+    "file": "a730/0020-tu-autotune-Count-samples-passed-per-tile-in-GMEM.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Count autotuner samples per tile, so a render pass preempted between tiles is not measured short (Mesa 0dd04efaaf)"
+  },
+  {
+    "file": "a730/0021-tu-Dirty-shader-consts-on-set-bind-only-if-shaders-u.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Emit shader consts on a descriptor bind only if the shaders read the set addresses, less CPU work per bind (Mesa 88b01a7c26)"
+  },
+  {
+    "file": "a730/0022-ir3-Don-t-prefetch-descriptors-outside-of-FS-on-a7xx.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "A7xx gen1: no descriptor prefetches outside fragment shaders, which caused GPU faults on Adreno 725 (Mesa MR 45752, not merged upstream)"
+  },
+  {
+    "file": "a730/0023-ir3-Implement-QCTDD07073560-quirk-on-a7xx-gen1.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "A7xx gen1: no early preamble for preambles with branches, which corrupted rendering; only matters with has_early_preamble=1 (Mesa MR 45752, not merged upstream)"
+  },
+  {
+    "file": "a730/0024-ir3-Don-t-reuse-GPRs-for-alias.tex-groups-on-a7xx-ge.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "A7xx gen1: do not reuse the shader's registers for texture alias groups, which returned wrong texture results (Mesa MR 45752, not merged upstream)"
+  },
+  {
     "file": "scripts/gralloc_ubwc_detect.py",
     "targets": [
       "a730"

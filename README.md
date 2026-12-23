@@ -94,8 +94,12 @@ on A7xx gen1, backported, plus the parts of the main patch set this GPU needs.
 
 `a730.yml` builds it on manual dispatch. The run's `DD-Turnip-A730-v1.0.N` artifact is the driver zip, ready to install.
 
-Early preamble stays off by default, as in the main series. To try it, set
-`FD_DEV_FEATURES=has_early_preamble=1`; the shader cache is keyed on that variable.
+Three patches come from Mesa MR 45752, which is not merged upstream yet: they fix GPU faults and wrong rendering its
+author found on Adreno 725, the same generation. Drop them when `mesa-commit` moves to a Mesa that has them.
+
+Early preamble stays off by default, as in the main series. `FD_DEV_FEATURES=has_early_preamble=1` turns it on for
+testing only: it has corrupted rendering on this generation, and no one has checked it on Adreno 730. The shader cache is
+keyed on that variable.
 
 ```sh
 gh workflow run a730.yml
