@@ -1,0 +1,88 @@
+From a08efdf5a7c327dda4965a5a60d3a8f5ebe63a88 Mon Sep 17 00:00:00 2001
+From: Turnip Duo <chendo24@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 09:16:09 +0000
+Subject: [PATCH 08/39] tu/lrz: preserve LRZ on sparse MRTs and disable writes
+ on subpass attachment drop
+
+1. Compare written_color_attachments against total_color_attachments instead
+   of cb->attachment_count so sparse MRT render passes with VK_ATTACHMENT_UNUSED
+   slots keep LRZ writes enabled (Mesa MR !47371).
+2. Disable LRZ writes when a subsequent subpass drops color attachments written
+   by an earlier subpass (Mesa MR !47417).
+
+From https://github.com/chendo24/turnip-adreno722-duo at tag 15.3, patches/a15.
+---
+ src/freedreno/vulkan/tu_cmd_buffer.cc | 36 +++++++++++++++++++++++++++
+ src/freedreno/vulkan/tu_pipeline.cc   |  2 +-
+ 2 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index f9336dda824..761032b1768 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -7658,6 +7658,34 @@ tu_CmdSetRenderingInputAttachmentIndicesKHR(
+ }
+ TU_GENX(tu_CmdSetRenderingInputAttachmentIndicesKHR);
+ 
++/* Returns true if some color attachment of a subpass before the given one
++ * isn't a color attachment of the given subpass.
++ */
++static bool
++tu_subpass_drops_color_attachments(const struct tu_render_pass *pass, const struct tu_subpass *subpass)
++{
++   for (const struct tu_subpass *prev = pass->subpasses; prev < subpass; prev++) {
++      for (uint32_t i = 0; i < prev->color_count; i++) {
++         const uint32_t a = prev->color_attachments[i].attachment;
++         if (a == VK_ATTACHMENT_UNUSED)
++            continue;
++
++         bool found = false;
++         for (uint32_t j = 0; j < subpass->color_count; j++) {
++            if (subpass->color_attachments[j].attachment == a) {
++               found = true;
++               break;
++            }
++         }
++
++         if (!found)
++            return true;
++      }
++   }
++
++   return false;
++}
++
+ template <chip CHIP>
+ static void
+ tu_next_subpass_lrz(struct tu_cmd_buffer *cmd,
+@@ -7681,6 +7709,14 @@ tu_next_subpass_lrz(struct tu_cmd_buffer *cmd,
+     */
+    if (new_subpass->depth_stencil_attachment.attachment != subpass->depth_stencil_attachment.attachment) {
+       tu_lrz_disable_during_renderpass<CHIP>(cmd, "Depth/stencil attachment changed between subpasses");
++      return;
++   }
++
++   /* The same case as with TU_LRZ_BLEND_READS_DEST_OR_PARTIAL_WRITE */
++   if (cmd->state.lrz.valid && !cmd->state.rp.lrz_write_disabled &&
++       tu_subpass_drops_color_attachments(cmd->state.pass, new_subpass)) {
++      tu_lrz_disable_write_for_rp(cmd, "Subpass without color attachments of earlier subpasses");
++      cmd->state.dirty |= TU_CMD_DIRTY_LRZ;
+    }
+ }
+ 
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 5f0075448bb..fe802ad6b79 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -3244,7 +3244,7 @@ tu6_calc_blend_lrz(const struct vk_color_blend_state *cb,
+    if (written_color_attachments == 0)
+       return TU_LRZ_BLEND_ALL_COLOR_WRITES_SKIPPED;
+ 
+-   if (written_color_attachments < cb->attachment_count)
++   if (written_color_attachments < total_color_attachments)
+       return TU_LRZ_BLEND_READS_DEST_OR_PARTIAL_WRITE;
+ 
+    for (unsigned i = 0; i < cb->attachment_count; i++) {
+-- 
+2.39.5
+
