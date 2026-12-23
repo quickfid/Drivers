@@ -2,14 +2,15 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 mesa=$(cd "$1" && pwd)
+target=${2:-android}
 ndk="${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to an Android NDK}/toolchains/llvm/prebuilt/linux-x86_64/bin"
 api=31
-work="$root/work/android"
-out="$root/out/android"
+work="$root/work/$target"
+out="$root/out/$target"
 rm -rf "$work" "$out"
 mkdir -p "$work" "$out"
 git -c advice.detachedHead=false clone -q --shared "$mesa" "$work/mesa"
-python3 "$root/scripts/apply_patches.py" android "$work/mesa" 2>&1 | tee "$work/patch.log"
+python3 "$root/scripts/apply_patches.py" "$target" "$work/mesa" 2>&1 | tee "$work/patch.log"
 
 cat > "$work/cross.ini" <<INI
 [binaries]
