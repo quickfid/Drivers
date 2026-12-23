@@ -1,0 +1,51 @@
+From b6cef4b668f7c151584c1edaa040ff08c0e37a3b Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Mon, 26 Oct 2026 20:13:27 +0100
+Subject: [PATCH 19/39] tu/kgsl: Fall back to a 256 GiB VA size without
+ KGSL_PROP_GPU_VA64_SIZE
+
+Some kernels support virtual BOs but not KGSL_PROP_GPU_VA64_SIZE, e.g.
+5.10 on A725, it fails the query with ENODEV. va_size then stays 0,
+so sparse binding is advertised with sparseAddressSpaceSize = 0.
+CTS clamps sparse buffers to size 0, and kgsl rejects them with ERANGE,
+which turns into VK_ERROR_OUT_OF_DEVICE_MEMORY.
+
+These kernels place virtual BOs in the same 256 GiB region
+(0x4000000000-0x8000000000) that newer kernels report.
+
+Fixes on 5.10:
+dEQP-VK.api.buffer.suballocation.*.create.binding*
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/45673>
+(cherry picked from commit b10b47de3d9938384cb608a1aedcfa5eac63c56c)
+---
+ src/freedreno/vulkan/tu_knl_kgsl.cc | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_knl_kgsl.cc b/src/freedreno/vulkan/tu_knl_kgsl.cc
+index 5618efc65af..6beecbdbf72 100644
+--- a/src/freedreno/vulkan/tu_knl_kgsl.cc
++++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
+@@ -2013,8 +2013,15 @@ tu_knl_kgsl_load(struct tu_instance *instance, int fd)
+    device->has_sparse = kgsl_is_virtual_bo_supported(fd);
+    device->has_sparse_prr = device->has_sparse;
+    device->has_lazy_bos = device->has_sparse;
+-   get_kgsl_prop(fd, KGSL_PROP_GPU_VA64_SIZE, &device->va_size,
+-                 sizeof(device->va_size));
++   if (get_kgsl_prop(fd, KGSL_PROP_GPU_VA64_SIZE, &device->va_size, sizeof(device->va_size)) != VK_SUCCESS &&
++       device->has_sparse) {
++      /* Kernels with virtual BOs but without KGSL_PROP_GPU_VA64_SIZE (e.g.
++       * 5.10 on A725) place virtual BOs in the same 256 GiB region
++       * (0x4000000000-0x8000000000) that newer kernels report. Leaving
++       * va_size at 0 would advertise sparseAddressSpaceSize = 0.
++       */
++      device->va_size = 0x4000000000ull;
++   }
+    /* We don't actually use the VMA, but set a fake offset so that it doesn't
+     * think we're trying to allocate 0 and assert.
+     */
+-- 
+2.39.5
+

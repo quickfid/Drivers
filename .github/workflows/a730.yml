@@ -2,22 +2,38 @@ name: A730 driver
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a GitHub pre-release (main only)
+        type: boolean
+        default: true
   pull_request:
     paths:
       - '.github/workflows/a730.yml'
       - 'patches/a730/**'
+      - 'scripts/a730_notes.py'
       - 'scripts/build_android.sh'
       - 'scripts/package_a730.py'
 
 permissions:
   contents: read
 
+env:
+  VERSION: 1.0.${{ github.run_number }}
+
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      VERSION: 1.0.${{ github.run_number }}
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        include:
+          - variant: lto
+            lto: 1
+            suffix: ''
+          - variant: nolto
+            lto: 0
+            suffix: -noLTO
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,23 +55,69 @@ jobs:
       - name: Build
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
-        run: scripts/build_android.sh mesa a730
+          LTO: ${{ matrix.lto }}
+        run: |
+          set -euo pipefail
+          scripts/build_android.sh mesa a730 2>&1 | tee build.log
+      - name: Show compile errors
+        if: failure()
+        run: |
+          grep -hE 'error:|ERROR:|undefined symbol' build.log | head -20 | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
       - name: Package
         run: |
           set -euo pipefail
-          python3 scripts/package_a730.py --version "$VERSION" --mesa-src mesa \
+          python3 scripts/package_a730.py --version "$VERSION" --mesa-src mesa --variant ${{ matrix.variant }} \
             --repo "$GITHUB_REPOSITORY" --recipe "$(git rev-parse HEAD)"
           # The artifact GitHub serves is itself a zip: upload the files, not the zip, so the download installs as is.
           mkdir package
-          unzip -q "dist/DD-Turnip-A730-v$VERSION.zip" -d package
+          unzip -q "dist/DD-Turnip-A730-v$VERSION${{ matrix.suffix }}.zip" -d package
       - uses: actions/upload-artifact@v7
         with:
-          name: DD-Turnip-A730-v${{ env.VERSION }}
+          name: DD-Turnip-A730-v${{ env.VERSION }}${{ matrix.suffix }}
           path: package/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.variant }}
+          path: dist/*.zip
+          retention-days: 1
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: patch-log-a730
-          path: work/a730/patch.log
+          name: patch-log-a730-${{ matrix.variant }}
+          path: work/a730*/patch.log
           if-no-files-found: ignore
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Release files and notes
+        run: |
+          set -euo pipefail
+          python3 scripts/a730_notes.py --version "$VERSION" > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+          cd dist
+          test "$(ls ./*.zip | wc -l)" = 2
+          for zip in *.zip; do sha256sum "$zip" | tee "$zip.sha256"; done
+      - name: Publish
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: DD-Turnip-A730-v${{ env.VERSION }}
+        run: |
+          gh release create "$TAG" dist/*.zip dist/*.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "DD-Turnip A730 v$VERSION" --notes-file notes.md --prerelease --latest=false

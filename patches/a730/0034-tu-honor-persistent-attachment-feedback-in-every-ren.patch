@@ -1,0 +1,58 @@
+From 180c629b88f7c5a7ddb7ae51c13a793f9bd47893 Mon Sep 17 00:00:00 2001
+From: Turnip Duo <chendo24@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 09:16:10 +0000
+Subject: [PATCH 10/39] tu: honor persistent attachment feedback in every
+ render pass
+
+The dynamic attachment feedback mask is command buffer state. The flag
+keeping a pass out of GMEM is cleared at the end of each pass. Checking
+only the dynamic dirty bit lets the autotuner pick GMEM in a subsequent
+pass when an application keeps or reissues the same nonzero mask.
+
+Use the current mask for each draw, as for LRZ. This replaces the old
+dirty-bit test and leaves the existing per-pass decision sticky. No new
+flush, wait or global tuning override is introduced.
+
+From https://github.com/chendo24/turnip-adreno722-duo at tag 15.3, patches/c10, ported to this Mesa.
+---
+ src/freedreno/vulkan/tu_cmd_buffer.cc | 24 +++++++++++++-----------
+ 1 file changed, 13 insertions(+), 11 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 4afb290fc30..6dee0663292 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -8881,17 +8881,19 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+       tu6_build_depth_plane_z_mode<CHIP>(cmd, &cs);
+    }
+ 
+-   if (BITSET_TEST(cmd->vk.dynamic_graphics_state.dirty,
+-                   MESA_VK_DYNAMIC_ATTACHMENT_FEEDBACK_LOOP_ENABLE)) {
+-      if (cmd->vk.dynamic_graphics_state.feedback_loops &&
+-          !cmd->state.rp.disable_gmem) {
+-         perf_debug(
+-            cmd->device,
+-            "Disabling gmem due to VK_EXT_attachment_feedback_loop_layout");
+-         cmd->state.rp.disable_gmem = true;
+-         cmd->state.rp.force_render_mode_reason =
+-            "MESA_VK_DYNAMIC_ATTACHMENT_FEEDBACK_LOOP_ENABLE";
+-      }
++   /* Feedback enable survives a render pass boundary. The per-pass GMEM
++    * decision does not. Repeating the same mask need not dirty the Vulkan
++    * dynamic state, and an application may also leave the mask bound.
++    * A sampled descriptor cannot read uncommitted tile contents.
++    */
++   if (unlikely(cmd->vk.dynamic_graphics_state.feedback_loops) &&
++       !cmd->state.rp.disable_gmem) {
++      perf_debug(
++         cmd->device,
++         "Disabling gmem due to VK_EXT_attachment_feedback_loop_layout");
++      cmd->state.rp.disable_gmem = true;
++      cmd->state.rp.force_render_mode_reason =
++         "MESA_VK_DYNAMIC_ATTACHMENT_FEEDBACK_LOOP_ENABLE";
+    }
+ 
+    if (dirty & TU_CMD_DIRTY_SHADER_CONSTS)
+-- 
+2.39.5
+
