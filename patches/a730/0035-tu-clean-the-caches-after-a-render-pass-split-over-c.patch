@@ -1,0 +1,56 @@
+From 35f7999e00813e1fad498bcc5669fad05f9b9af2 Mon Sep 17 00:00:00 2001
+From: Turnip Duo <chendo24@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 09:16:52 +0000
+Subject: [PATCH 11/39] tu: clean the caches after a render pass split over
+ command buffers
+
+A dynamic render pass can start in one command buffer and end in the next.
+The driver then draws it in a command buffer of its own, which ended without
+writing the color and depth caches back. The next command buffer starts by
+invalidating them. Patch d01 removed a flush that hid this for color.
+
+Our test did not show wrong pixels without this patch.
+
+Generated-by: LLM
+
+From https://github.com/chendo24/turnip-adreno722-duo at tag 15.3, patches/d08, ported to this Mesa.
+---
+ src/freedreno/vulkan/tu_dynamic_rendering.cc | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/src/freedreno/vulkan/tu_dynamic_rendering.cc b/src/freedreno/vulkan/tu_dynamic_rendering.cc
+index 7101bbd10c8..49f09821b5a 100644
+--- a/src/freedreno/vulkan/tu_dynamic_rendering.cc
++++ b/src/freedreno/vulkan/tu_dynamic_rendering.cc
+@@ -113,6 +113,19 @@ tu_destroy_dynamic_rendering(struct tu_device *dev)
+    util_dynarray_fini(&dev->dynamic_rendering_pending);
+ }
+ 
++/* The application's next command buffer invalidates the CCU when it starts,
++ * and its barriers come after that. tu_EndCommandBuffer() does not clean the
++ * caches of our command buffer because state.pass is still set.
++ */
++static void
++clean_caches_after_split_pass(struct tu_device *dev,
++                              struct tu_cmd_buffer *cmd_buffer)
++{
++   cmd_buffer->state.cache.flush_bits |=
++      TU_CMD_FLAG_CCU_CLEAN_COLOR | TU_CMD_FLAG_CCU_CLEAN_DEPTH;
++   TU_CALLX(dev, tu_emit_cache_flush)(cmd_buffer);
++}
++
+ VkResult
+ tu_insert_dynamic_cmdbufs(struct tu_device *dev,
+                           struct tu_cmd_buffer ***cmds_ptr,
+@@ -150,6 +163,8 @@ tu_insert_dynamic_cmdbufs(struct tu_device *dev,
+             cmd_buffer->pre_chain.fdm_offsets : NULL;
+          TU_CALLX(dev, tu_cmd_render)(cmd_buffer, fdm_offsets);
+ 
++         clean_caches_after_split_pass(dev, cmd_buffer);
++
+          tu_cs_emit_pkt7(&cmd_buffer->cs, CP_MEM_WRITE, 3);
+          tu_cs_emit_qw(&cmd_buffer->cs,
+                        global_iova(cmd_buffer, dynamic_rendering_fence));
+-- 
+2.39.5
+
