@@ -25,5 +25,10 @@ jobs:
             git -c advice.detachedHead=false clone -q --shared mesa "mesa-$target"
             python3 scripts/apply_patches.py "$target" "mesa-$target"
           done
+      - name: A730 series applies to its pinned Mesa
+        run: |
+          set -euo pipefail
+          scripts/fetch_mesa.sh mesa-a730 "$(cat patches/a730/mesa-commit)"
+          python3 scripts/apply_patches.py a730 mesa-a730
       - name: Linux acquire-fence contract
         run: python3 tests/frame_acquire/check.py mesa-linux

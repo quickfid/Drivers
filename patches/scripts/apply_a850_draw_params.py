@@ -254,7 +254,7 @@ HELPER = (
     "   uint32_t remaining = count, draw_id_offset = 0;\n"
     "   do {\n"
     "      const uint32_t chunk = MIN2(remaining, limit);\n"
-    "      tu6_emit_vs_params(cmd, NULL, 0, 0, 0, draw_id_offset);\n"
+    "      tu6_emit_vs_params<CHIP>(cmd, NULL, 0, 0, 0, draw_id_offset);\n"
     "      if (draw_id_offset == 0) {\n"
     "         tu6_draw_common<CHIP>(cmd, cs, indexed, 0);\n"
     "      } else if (cmd->state.dirty & TU_CMD_DIRTY_VS_PARAMS) {\n"
@@ -304,7 +304,7 @@ HELPER = (
     "   uint32_t remaining = count, draw_id_offset = 0;\n"
     "   do {\n"
     "      const uint32_t chunk = MIN2(remaining, limit);\n"
-    "      tu6_emit_vs_params(cmd, NULL, 0, 0, 0, draw_id_offset);\n"
+    "      tu6_emit_vs_params<CHIP>(cmd, NULL, 0, 0, 0, draw_id_offset);\n"
     "      if (draw_id_offset == 0) {\n"
     "         tu6_draw_common<CHIP>(cmd, cs, indexed, 0);\n"
     "      } else if (cmd->state.dirty & TU_CMD_DIRTY_VS_PARAMS) {\n"
@@ -349,7 +349,7 @@ replace(
 )
 replace(
     CMD,
-    "   tu6_emit_vs_params(cmd, NULL, 0, firstVertex, firstInstance);\n"
+    "   tu6_emit_vs_params<CHIP>(cmd, NULL, 0, firstVertex, firstInstance);\n"
     "\n"
     "   tu6_draw_common<CHIP>(cmd, cs, false, vertexCount);\n",
     "   if (CHIP == A8XX && tu_a850_draw_as_indirect(cmd)) {\n"
@@ -362,14 +362,14 @@ replace(
     "      return;\n"
     "   }\n"
     "\n"
-    "   tu6_emit_vs_params(cmd, NULL, 0, firstVertex, firstInstance);\n"
+    "   tu6_emit_vs_params<CHIP>(cmd, NULL, 0, firstVertex, firstInstance);\n"
     "\n"
     "   tu6_draw_common<CHIP>(cmd, cs, false, vertexCount);\n",
     "A850 vkCmdDraw as indirect",
 )
 replace(
     CMD,
-    "   tu6_emit_vs_params(cmd, NULL, 0, vertexOffset, firstInstance);\n"
+    "   tu6_emit_vs_params<CHIP>(cmd, NULL, 0, vertexOffset, firstInstance);\n"
     "\n"
     "   tu6_draw_common<CHIP>(cmd, cs, true, indexCount);\n",
     "   if (CHIP == A8XX && tu_a850_draw_as_indirect(cmd)) {\n"
@@ -383,7 +383,7 @@ replace(
     "      return;\n"
     "   }\n"
     "\n"
-    "   tu6_emit_vs_params(cmd, NULL, 0, vertexOffset, firstInstance);\n"
+    "   tu6_emit_vs_params<CHIP>(cmd, NULL, 0, vertexOffset, firstInstance);\n"
     "\n"
     "   tu6_draw_common<CHIP>(cmd, cs, true, indexCount);\n",
     "A850 vkCmdDrawIndexed as indirect",
@@ -392,7 +392,7 @@ replace(
     CMD,
     "   uint32_t i = 0;\n"
     "   vk_foreach_multi_draw(draw, i, pVertexInfo, drawCount, stride) {\n"
-    "      tu6_emit_vs_params(cmd, NULL, i, draw->firstVertex, firstInstance);\n",
+    "      tu6_emit_vs_params<CHIP>(cmd, NULL, i, draw->firstVertex, firstInstance);\n",
     "   if (CHIP == A8XX && tu_a850_draw_as_indirect(cmd)) {\n"
     "      uint64_t iova;\n"
     "      uint32_t *a = tu_a850_alloc_draw_args(cmd, drawCount * 2, &iova);\n"
@@ -409,7 +409,7 @@ replace(
     "\n"
     "   uint32_t i = 0;\n"
     "   vk_foreach_multi_draw(draw, i, pVertexInfo, drawCount, stride) {\n"
-    "      tu6_emit_vs_params(cmd, NULL, i, draw->firstVertex, firstInstance);\n",
+    "      tu6_emit_vs_params<CHIP>(cmd, NULL, i, draw->firstVertex, firstInstance);\n",
     "A850 vkCmdDrawMultiEXT as one indirect",
 )
 replace(

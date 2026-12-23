@@ -707,7 +707,7 @@ index 91305e2..da7d9ea 100644
 +   if (draw->indirect)
 +      tu6_emit_empty_vs_params<CHIP>(cmd);
 +   else
-+      tu6_emit_vs_params(cmd, NULL, 0, 0, 0);
++      tu6_emit_vs_params<CHIP>(cmd, NULL, 0, 0, 0);
 +
 +   tu6_draw_common<CHIP>(cmd, cs, false, 0);
 +
