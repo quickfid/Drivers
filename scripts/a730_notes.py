@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Release notes of DD-Turnip-A730: the hand-written part, then every patch of the series."""
+"""Release notes of Turnip-A730: the hand-written part, then every patch of the series."""
 import argparse
 import re
 

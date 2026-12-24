@@ -7,7 +7,7 @@ from pathlib import Path
 from apply_patches import PATCHES
 from package_bundle import LIBRARY, MESA_URL, adrenotools_meta, fail, flat_license_name, license_files, verify, write_zip
 
-PREFIX = 'DD-Turnip-A730-v'
+PREFIX = 'Turnip-A730-v'
 # Variant: (directory under out/, end of the package name, end of the driver name)
 VARIANTS = {'lto': ('a730-lto', '', ''), 'nolto': ('a730', '-noLTO', ' (no LTO)')}
 
@@ -22,13 +22,13 @@ def package_name(version, variant):
 
 def a730_files(version, mesa_version, library, api, licenses, repo, recipe, variant='lto'):
     commit = mesa_commit()
-    meta = adrenotools_meta(f'DD-Turnip A730 v{version}{VARIANTS[variant][2]}',
+    meta = adrenotools_meta(f'Turnip A730 v{version}{VARIANTS[variant][2]}',
                             f'Turnip for Adreno 730 (Snapdragon 8/8+ Gen 1), Mesa {mesa_version} ({commit[:10]})', version, api)
     built = 'with' if variant == 'lto' else 'without'
     notice = f'''{PREFIX}{version}{VARIANTS[variant][1]}
 
 Turnip, the Mesa freedreno Vulkan driver, for Adreno 730, built from Mesa {mesa_version} at {commit}
-with the DD-Turnip A730 patch series (patches/a730/series.json), {built} link-time optimization.
+with the Turnip A730 patch series (patches/a730/series.json), {built} link-time optimization.
 
 Source: Mesa at {MESA_URL}/-/tree/{commit}
 and the patches and build scripts at https://github.com/{repo}/tree/{recipe}
