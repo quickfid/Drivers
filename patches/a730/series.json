@@ -80,9 +80,9 @@
     "targets": [
       "a730"
     ],
-    "summary": "Zero-alloc TLS submit cache + KGSL high game priority (5) + VK context type + KGSL_CONTEXT/CMDBATCH_PWR_CONSTRAINT",
-    "ru": "Zero-alloc кэш для vkQueueSubmit (0 malloc/free на сабмит), повышенный приоритет очереди KGSL (5) и флаг KGSL_CMDBATCH_PWR_CONSTRAINT",
-    "added_after": "1.0.12",
+    "summary": "Lock-free userspace KGSL retired timestamp cache (skips redundant fence/timeline ioctls), zero-alloc TLS submit cache, KGSL priority 5 + VK type + PWR_CONSTRAINT",
+    "ru": "Lock-free userspace-кэш завершённых GPU timestamps (убирает лишние ioctl при опросе fence/timeline), zero-alloc vkQueueSubmit, приоритет KGSL 5 и PWR_CONSTRAINT",
+    "added_after": "1.0.16",
     "kind": "perf"
   },
   {
@@ -144,5 +144,25 @@
     "ru": "Включена поддержка sparseResidencyImage2D на Adreno 725/730 (MR !47479)",
     "added_after": "1.0.13",
     "kind": "render"
+  },
+  {
+    "file": "a730/0006-tu-skip-sysmem-resolve-flush-mr43714.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Skip unnecessary GPU cache flush at the end of dynamic-rendering sysmem passes when there are no resolves (Mesa MR 43714, not merged upstream)",
+    "ru": "Убран лишний сброс кэша GPU в конце sysmem-проходов dynamic rendering, когда нет resolve (MR !43714)",
+    "added_after": "1.0.16",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0007-tu-lrz-preserve-sparse-mrt-mr47371.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Preserve hardware LRZ depth culling on sparse MRT render passes instead of disabling LRZ writes (Mesa MR 47371, not merged upstream)",
+    "ru": "Сохранение аппаратного отсечения глубины LRZ на разреженных MRT-проходах: меньше перерисовки пикселей (MR !47371)",
+    "added_after": "1.0.16",
+    "kind": "perf"
   }
 ]
