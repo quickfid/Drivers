@@ -78,20 +78,18 @@ ir3_force_fp16_has_unsafe_use(nir_def *def)
          }
       } else if (user->type == nir_instr_type_intrinsic) {
          nir_intrinsic_instr *intr = nir_instr_as_intrinsic(user);
-         if ((intr->intrinsic == nir_intrinsic_store_output ||
-              intr->intrinsic == nir_intrinsic_store_per_view_output) &&
-             nir_intrinsic_io_semantics(intr).location == FRAG_RESULT_DEPTH) {
-            return true;
-         }
-      } else if (user->type == nir_instr_type_alu) {
-         nir_alu_instr *alu = nir_instr_as_alu(user);
-         switch (alu->op) {
-         case nir_op_fddx:
-         case nir_op_fddy:
-         case nir_op_fddx_coarse:
-         case nir_op_fddy_coarse:
-         case nir_op_fddx_fine:
-         case nir_op_fddy_fine:
+         switch (intr->intrinsic) {
+         case nir_intrinsic_store_output:
+         case nir_intrinsic_store_per_view_output:
+            if (nir_intrinsic_io_semantics(intr).location == FRAG_RESULT_DEPTH)
+               return true;
+            break;
+         case nir_intrinsic_ddx:
+         case nir_intrinsic_ddy:
+         case nir_intrinsic_ddx_coarse:
+         case nir_intrinsic_ddy_coarse:
+         case nir_intrinsic_ddx_fine:
+         case nir_intrinsic_ddy_fine:
             return true;
          default:
             break;
