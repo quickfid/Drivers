@@ -115,6 +115,7 @@ index 8ddb8a5a0360..0fb1e417c7a1 100644
 +    "QCTDD07073560": "no_ep_branch",
      "QCTDD07824087": "alias_fp_hp",
      "QCTDD08049535": "numnonposvar_alignment",
+     "QCTDD08407086": "cs_lock_unlock",
 diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
 index bc9eadf58089..20b119408903 100644
 --- a/src/freedreno/common/freedreno_devices.py
