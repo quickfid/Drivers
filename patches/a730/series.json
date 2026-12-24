@@ -254,5 +254,25 @@
     "ru": "Wave128 Early-Preamble Hoisting: учёт wave128 во фрагментных и compute-шейдерах A730 — больше uniform-математики выносится в аппаратный early_preamble (1 раз на объект вместо каждого пикселя, 100% FP32)",
     "added_after": "1.0.19",
     "kind": "perf"
+  },
+  {
+    "file": "a730/0012-ir3-keep-early-preamble-mr46556.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3/preamble: prevent nir_opt_preamble and descriptor prefetch from hoisting GPR-writing or non-speculatable loads that silently demote early_preamble to late preamble on A7xx (Mesa MR 46556)",
+    "ru": "Защита аппаратного early_preamble на A730 (MR !46556): запрещает выносить в преамбулу SSBO/tex/неспекулятивные чтения, которые молча сбрасывали быстрый early_preamble в медленный late preamble",
+    "added_after": "1.0.23",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0013-ir3-opt-absneg-mr37924.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3: add opt_absneg pass (Igalia) to fold abs/neg into ALU source modifiers across 5.15% of shaders, cutting code size, full registers and (sy) syncs (Mesa MR 37924)",
+    "ru": "Новый проход оптимизатора ir3_opt_absneg (MR !37924, Igalia): вклеивает -x и |x| прямо в модификаторы ALU-инструкций (затрагивает 5.15% шейдеров, меньше размер кода, регистры и (sy)-синхронизации)",
+    "added_after": "1.0.23",
+    "kind": "perf"
   }
 ]
