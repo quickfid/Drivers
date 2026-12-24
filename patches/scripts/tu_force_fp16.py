@@ -205,18 +205,18 @@ IR3_NIR_REPLACE_2 = """   if (compiler->gen >= 6 && s->info.stage == MESA_SHADER
          ir3_optimize_loop(compiler, &fp16_opt, s);
       }"""
 
-TU_DEVICE_ANCHOR = """   _mesa_blake3_update(&ctx, &device->compiler_options,
-                       sizeof(device->compiler_options));
-   _mesa_blake3_final(&ctx, blake3);"""
+TU_DEVICE_ANCHOR = """   _mesa_blake3_final(&ctx, blake3);
 
-TU_DEVICE_REPLACE = """   _mesa_blake3_update(&ctx, &device->compiler_options,
-                       sizeof(device->compiler_options));
-   {
+   memcpy(uuid, blake3, VK_UUID_SIZE);"""
+
+TU_DEVICE_REPLACE = """   {
       const char *fp16_env = getenv("TU_FORCE_FP16");
       uint32_t fp16_mode = fp16_env ? (uint32_t)atoi(fp16_env) : 0;
       _mesa_blake3_update(&ctx, &fp16_mode, sizeof(fp16_mode));
    }
-   _mesa_blake3_final(&ctx, blake3);"""
+   _mesa_blake3_final(&ctx, blake3);
+
+   memcpy(uuid, blake3, VK_UUID_SIZE);"""
 
 
 def patch_file(path: Path, old: str, new: str, label: str) -> None:
