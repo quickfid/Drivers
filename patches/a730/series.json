@@ -204,15 +204,5 @@
     "ru": "Сжатое (сериализованное) хранение NIR пайплайн-библиотек в ОЗУ: меньше расход памяти и промахов кэша CPU",
     "added_after": "1.0.17",
     "kind": "perf"
-  },
-  {
-    "file": "scripts/tu_force_fp16.py",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Opt-in fragment shader FP16 lowering (TU_FORCE_FP16=1 balanced / 2 aggressive, default 0 off) with isolated pipeline cache UUID",
-    "ru": "Опциональный перевод математики фрагментных шейдеров в FP16 (TU_FORCE_FP16=1 безопасный / 2 агрессивный, по умолчанию выключен) с отдельным кэшем шейдеров",
-    "added_after": "1.0.19",
-    "kind": "perf"
   }
 ]
