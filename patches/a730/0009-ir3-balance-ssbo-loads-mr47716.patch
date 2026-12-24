@@ -1,0 +1,650 @@
+diff --git a/src/.clang-format b/src/.clang-format
+index 5282e36bc4a573973b056afd2fab1cdbf3784a87..aa628fd26a7c58b0f1c4f418f1a828239edfe5da 100644
+--- a/src/.clang-format
++++ b/src/.clang-format
+@@ -293,6 +293,7 @@ ForEachMacros:
+   - foreach_block_rev
+   - foreach_block_from
+   - foreach_main_block
++  - ir3_nir_foreach_main_block
+   - foreach_array
+   - foreach_array_safe
+   - foreach_interval
+diff --git a/src/compiler/nir/nir_print.c b/src/compiler/nir/nir_print.c
+index c70e5ffdd8f9f83c40ddead2e824ba6d2120db8f..25cf8c60f78b21fa40ed232c703430fdc872e54d 100644
+--- a/src/compiler/nir/nir_print.c
++++ b/src/compiler/nir/nir_print.c
+@@ -913,6 +913,7 @@ print_access(enum gl_access_qualifier access, print_state *state, const char *se
+       { ACCESS_ISTREAM_PAN, "istream-pan" },
+       { ACCESS_ESTREAM_PAN, "estream-pan" },
+       { ACCESS_IS_SPECULATED, "is-speculated" },
++      { ACCESS_BYPASS_TP_HINT_IR3, "bypass-tp-hint-ir3" },
+    };
+ 
+    bool first = true;
+diff --git a/src/compiler/shader_enums.h b/src/compiler/shader_enums.h
+index 5bd78263bf5dc17058634457c620a93c68db9b69..5289af0e190b237002891fa22525a826b255d5dd 100644
+--- a/src/compiler/shader_enums.h
++++ b/src/compiler/shader_enums.h
+@@ -1297,6 +1297,13 @@ enum gl_access_qualifier
+     * features.
+     */
+    ACCESS_IS_SPECULATED = (1 << 23),
++
++   /**
++    * Hint that the load should not use the texture processor (TP). ir3 emits
++    * a read-only SSBO load with this flag as ldib instead of isam. The result
++    * is the same, only the performance changes.
++    */
++   ACCESS_BYPASS_TP_HINT_IR3 = (1 << 24),
+ };
+ 
+ enum gl_tess_spacing
+diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
+index 86ffea860b5f40da385443b72b31c93ec1a1a0e6..c8d215ba8b59d95bd73ee62dec9dbde0f2cc461e 100644
+--- a/src/freedreno/common/freedreno_dev_info.h
++++ b/src/freedreno/common/freedreno_dev_info.h
+@@ -334,6 +334,15 @@ struct fd_dev_info {
+       /* Whether isam.v is supported to sample multiple components from SSBOs */
+       bool has_isam_v;
+ 
++      /* Prefer ldib for read-only SSBO vector loads with a uniform address. */
++      bool use_ldib_for_uniform_ssbo_loads;
++
++      /* Whether to move the loads of some read-only SSBOs from isam to ldib,
++       * so that the loads use both the texture processor and the SP
++       * load/store path. Starts to be beneficial from A740.
++       */
++      bool balance_ssbo_loads;
++
+       /* Whether isam/stib/ldib have immediate offsets. */
+       bool has_ssbo_imm_offsets;
+ 
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index 00f89452a0fcb3752e8971be090fa3d8fbe50eea..db24edafe9c5025bd0700c471e7fd17045bd6290 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -808,6 +808,7 @@ a7xx_base = GPUProps(
+         has_pc_dgen_so_cntl = True,
+         has_eolm_eogm = True,
+         has_generic_clear = True,
++        use_ldib_for_uniform_ssbo_loads = True,
+ 
+         round_robin_errata = True,
+         max_texel_buffer_range_elements = 1 << 27,
+@@ -858,6 +859,7 @@ a7xx_gen2 = GPUProps(
+         has_fsr_attachment_tile_mode = True,
+         has_subpass_fence = True,
+         has_mad32_bf16 = True,
++        balance_ssbo_loads = True,
+ 
+         QCTDD08049535 = True,
+         QCTDD08901551 = True,
+@@ -898,6 +900,7 @@ a7xx_gen3 = GPUProps(
+         has_subpass_fence = True,
+         subpass_fence_cleans_resolve = True,
+         has_mad32_bf16 = True,
++        balance_ssbo_loads = True,
+ 
+         QCTDD08901551 = False,
+         QCTDD10497382 = True,
+diff --git a/src/freedreno/ir3/ir3_compiler_nir.c b/src/freedreno/ir3/ir3_compiler_nir.c
+index d39e35537a56eb196651f3fe3aef4deb05d658f4..89e596749cb681b532dfd1f00e4108faf84cbdba 100644
+--- a/src/freedreno/ir3/ir3_compiler_nir.c
++++ b/src/freedreno/ir3/ir3_compiler_nir.c
+@@ -1989,14 +1989,7 @@ emit_intrinsic_load_ssbo(struct ir3_context *ctx,
+    assert(nir_intrinsic_offset_shift(intr) ==
+           util_logbase2(intr->def.bit_size / 8));
+ 
+-   /* Note: we can only use isam for vectorized loads/stores if isam.v is
+-    * available.
+-    * Note: isam also can't handle 8-bit loads.
+-    */
+-   if (!(nir_intrinsic_access(intr) & ACCESS_CAN_REORDER) ||
+-       (intr->def.num_components > 1 && !ctx->compiler->info->props.has_isam_v) ||
+-       (ctx->compiler->options.storage_8bit && intr->def.bit_size == 8) ||
+-       !ctx->compiler->has_isam_ssbo) {
++   if (!ir3_nir_is_isam_ssbo_load(intr, ctx->compiler)) {
+       ctx->funcs->emit_intrinsic_load_ssbo(ctx, intr, dst);
+       return;
+    }
+diff --git a/src/freedreno/ir3/ir3_context.c b/src/freedreno/ir3/ir3_context.c
+index d1c5fad2e0b6acf6780880d714924365b75eec6f..82865d9906a912c6b88e07438483a8e0c56bb4e5 100644
+--- a/src/freedreno/ir3/ir3_context.c
++++ b/src/freedreno/ir3/ir3_context.c
+@@ -608,7 +608,7 @@ ir3_lower_imm_offset(struct ir3_context *ctx, nir_intrinsic_instr *intr,
+    nir_const_value *nir_const_offset = nir_src_as_const_value(*offset_src);
+    int base = nir_intrinsic_base(intr);
+    unsigned imm_offset_bound = (1 << imm_offset_bits);
+-   assert(base >= 0 && base < imm_offset_bound);
++   assert(base >= 0);
+ 
+    if (nir_const_offset) {
+       /* If both the offset and the base (immed offset) are constants, lower the
+@@ -623,5 +623,18 @@ ir3_lower_imm_offset(struct ir3_context *ctx, nir_intrinsic_instr *intr,
+    } else {
+       *offset = ir3_get_src(ctx, offset_src)[0];
+       *imm_offset = base;
++
++      /* The base can be too large for the instruction. For example,
++       * ir3_nir_max_imm_offset allows a larger base for isam than for ldib,
++       * and ACCESS_BYPASS_TP_HINT_IR3 can move a load from isam to ldib after
++       * the base is set. Then add the high part of the base to the offset.
++       */
++      if (base >= imm_offset_bound) {
++         *offset = ir3_ADD_U(
++            &ctx->build, *offset, 0,
++            create_immed(&ctx->build, ROUND_DOWN_TO(base, imm_offset_bound)),
++            0);
++         *imm_offset = base % imm_offset_bound;
++      }
+    }
+ }
+diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
+index 6cc08f09cca1e9a966a46697f9ff51511ba91728..062ab10c2875b0cc784bdb78686f55dc7e4e7640 100644
+--- a/src/freedreno/ir3/ir3_nir.c
++++ b/src/freedreno/ir3/ir3_nir.c
+@@ -1812,6 +1812,15 @@ ir3_nir_lower_variant(struct ir3_shader_variant *so,
+ 
+    OPT(s, nir_opt_sink, nir_move_const_undef);
+ 
++   /* These passes select isam or ldib for read-only SSBO loads. The balance
++    * pass counts buffer loads and texture instructions. Optimizations change
++    * these counts. Thus run them after the last optimization.
++    */
++   if (so->compiler->info->props.use_ldib_for_uniform_ssbo_loads)
++      OPT(s, ir3_nir_opt_uniform_ssbo_loads);
++   if (so->compiler->info->props.balance_ssbo_loads)
++      OPT(s, ir3_nir_balance_ssbo_loads, so->compiler);
++
+    if (ir3_shader_debug & IR3_DBG_DISASM) {
+       mesa_logi("----------------------");
+       nir_log_shaderi(s);
+diff --git a/src/freedreno/ir3/ir3_nir.h b/src/freedreno/ir3/ir3_nir.h
+index 2bb0956a4edf7e168993017ad5b502bdd32861ed..5a22ee2a0cfb3789427360865948822d85e219c7 100644
+--- a/src/freedreno/ir3/ir3_nir.h
++++ b/src/freedreno/ir3/ir3_nir.h
+@@ -110,6 +110,9 @@ bool ir3_nir_can_lower_to_ldg_k(nir_intrinsic_instr *intrin);
+ bool ir3_nir_fixup_load_const_ir3(nir_shader *nir);
+ bool ir3_nir_opt_preamble(nir_shader *nir, struct ir3_shader_variant *v);
+ bool ir3_nir_opt_prefetch_descriptors(nir_shader *nir, struct ir3_shader_variant *v);
++bool ir3_nir_opt_uniform_ssbo_loads(nir_shader *shader);
++bool ir3_nir_balance_ssbo_loads(nir_shader *shader,
++                                const struct ir3_compiler *compiler);
+ bool ir3_nir_lower_preamble(nir_shader *nir, struct ir3_shader_variant *v);
+ 
+ nir_def *ir3_nir_try_propagate_bit_shift(nir_builder *b,
+@@ -230,6 +233,43 @@ ir3_nir_is_prefetchable(nir_intrinsic_instr *intr)
+ 
+ bool ir3_nir_is_preamble_speculatable(nir_shader *s);
+ 
++static inline bool
++ir3_nir_is_isam_ssbo_load(const nir_intrinsic_instr *intr,
++                          const struct ir3_compiler *compiler)
++{
++   if (intr->intrinsic != nir_intrinsic_load_ssbo_ir3)
++      return false;
++
++   enum gl_access_qualifier access = nir_intrinsic_access(intr);
++   return compiler->has_isam_ssbo && (access & ACCESS_CAN_REORDER) &&
++          !(access & ACCESS_BYPASS_TP_HINT_IR3) &&
++          (intr->def.num_components == 1 || compiler->info->props.has_isam_v) &&
++          !(compiler->options.storage_8bit && intr->def.bit_size == 8);
++}
++
++/* Return the first block after the preamble. ir3_nir_lower_preamble puts the
++ * preamble at the start of the main function, into an if with a
++ * preamble_start_ir3 condition. Without a preamble, return the start block.
++ */
++static inline nir_block *
++ir3_nir_after_preamble(nir_function_impl *impl)
++{
++   nir_block *block = nir_start_block(impl);
++
++   nir_if *nif = nir_block_get_following_if(block);
++   if (nif && nir_src_is_intrinsic(nif->condition) &&
++       nir_def_as_intrinsic(nif->condition.ssa)->intrinsic ==
++          nir_intrinsic_preamble_start_ir3)
++      return nir_cf_node_as_block(nir_cf_node_next(&nif->cf_node));
++
++   return block;
++}
++
++/* Visit the blocks after the preamble, in source-code order. */
++#define ir3_nir_foreach_main_block(block, impl)                                \
++   for (nir_block *block = ir3_nir_after_preamble(impl); block != NULL;        \
++        block = nir_block_cf_tree_next(block))
++
+ ENDC;
+ 
+ #endif /* IR3_NIR_H_ */
+diff --git a/src/freedreno/ir3/ir3_nir_balance_ssbo_loads.c b/src/freedreno/ir3/ir3_nir_balance_ssbo_loads.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..f6edc1483de74a70d0c28ada99c610f06eb08ba3
+--- /dev/null
++++ b/src/freedreno/ir3/ir3_nir_balance_ssbo_loads.c
+@@ -0,0 +1,282 @@
++/*
++ * Copyright 2026 Igalia S.L.
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "ir3_nir.h"
++
++/*
++ * The backend has two instructions for a read-only SSBO load. isam goes
++ * through the texture processor (TP), like texture samples. With ldib, the
++ * shader processor (SP) sends the load to UCHE itself, without the TP. isam is
++ * used by default. If a shader has many buffer loads and texture
++ * instructions, the TP is the bottleneck, while the SP could send more loads.
++ *
++ * This pass moves loads to ldib, by adding ACCESS_BYPASS_TP_HINT_IR3, until
++ * the moved loads are LDIB_SHARE_PCT of the TP instructions. It moves whole
++ * buffers, the buffers with the fewest loads first. If the next buffer does
++ * not fit, it moves only the first loads of that buffer, in program order. A
++ * load in a loop counts once for each iteration. Keeping loads from the same
++ * buffer together helps preserve cache locality.
++ */
++
++#define LDIB_SHARE_PCT 30
++
++#define MAX_BUFFERS 32
++
++/* With fewer loads, the TP is not busy enough. */
++#define MIN_LOADS 8
++
++/* Weight of one loop level when the trip count is not known. */
++#define LOOP_WEIGHT 8
++
++/* Maximum weight of one instruction. This prevents an overflow. */
++#define MAX_WEIGHT 4096
++
++/* Loads with the same key use the same buffer. */
++struct buffer_key {
++   /* Constant buffer index, or SSA index of a non-constant buffer index. */
++   unsigned index;
++   unsigned is_const : 1;
++   unsigned bindless : 1;
++   /* Descriptor set of a bindless descriptor. */
++   unsigned set : 3;
++};
++
++struct ssbo_buffer {
++   struct buffer_key key;
++   unsigned num_loads;
++   bool use_ldib;
++};
++
++struct balance_state {
++   const struct ir3_compiler *compiler;
++   struct ssbo_buffer buffers[MAX_BUFFERS];
++   unsigned num_buffers;
++   unsigned num_loads;
++   unsigned num_tex;
++   bool overflow;
++
++   /* Buffer that is only partially moved to ldib: its first loads move until
++    * their weight reaches partial_budget.
++    */
++   struct ssbo_buffer *partial;
++   unsigned partial_budget;
++   unsigned partial_limit;
++};
++
++/* Loads from the same descriptor get the same key, also if the descriptor
++ * index is not a constant.
++ */
++static struct buffer_key
++get_buffer_key(nir_intrinsic_instr *intr)
++{
++   struct buffer_key key = {0};
++   nir_src *index = &intr->src[0];
++
++   nir_intrinsic_instr *res = ir3_bindless_resource(intr->src[0]);
++   if (res) {
++      key.bindless = true;
++      key.set = nir_intrinsic_desc_set(res);
++      index = &res->src[0];
++   }
++
++   key.is_const = nir_src_is_const(*index);
++   key.index = key.is_const ? nir_src_as_uint(*index) : index->ssa->index;
++   return key;
++}
++
++static bool
++buffer_key_equal(struct buffer_key a, struct buffer_key b)
++{
++   return a.index == b.index && a.is_const == b.is_const &&
++          a.bindless == b.bindless && a.set == b.set;
++}
++
++static struct ssbo_buffer *
++get_buffer(struct balance_state *state, struct buffer_key key, bool create)
++{
++   for (unsigned i = 0; i < state->num_buffers; i++) {
++      if (buffer_key_equal(state->buffers[i].key, key))
++         return &state->buffers[i];
++   }
++
++   if (!create)
++      return NULL;
++
++   if (state->num_buffers == MAX_BUFFERS) {
++      state->overflow = true;
++      return NULL;
++   }
++
++   struct ssbo_buffer *buf = &state->buffers[state->num_buffers++];
++   *buf = (struct ssbo_buffer){.key = key};
++   return buf;
++}
++
++/* Get how often the instructions in a block run, relative to the start of
++ * the function. Multiply the trip counts of all the loops that contain the
++ * block.
++ */
++static unsigned
++get_block_weight(nir_block *block)
++{
++   unsigned weight = 1;
++
++   for (nir_cf_node *node = block->cf_node.parent; node; node = node->parent) {
++      if (node->type != nir_cf_node_loop)
++         continue;
++
++      nir_loop *loop = nir_cf_node_as_loop(node);
++      unsigned trip_count = LOOP_WEIGHT;
++      if (loop->info && loop->info->max_trip_count)
++         trip_count = loop->info->max_trip_count;
++      else if (loop->info && loop->info->guessed_trip_count)
++         trip_count = loop->info->guessed_trip_count;
++
++      weight = MIN2((uint64_t)weight * trip_count, MAX_WEIGHT);
++   }
++
++   return weight;
++}
++
++/* Count the loads and texture instructions that use the TP. */
++static void
++count_loads(nir_shader *shader, struct balance_state *state)
++{
++   nir_foreach_function_impl (impl, shader) {
++      nir_metadata_require(impl, nir_metadata_loop_analysis,
++                           shader->options->force_indirect_unrolling,
++                           shader->options->force_indirect_unrolling_sampler);
++
++      /* Skip the preamble, because it runs in one fiber. */
++      ir3_nir_foreach_main_block (block, impl) {
++         unsigned weight = get_block_weight(block);
++
++         nir_foreach_instr (instr, block) {
++            if (instr->type == nir_instr_type_tex) {
++               state->num_tex += weight;
++               continue;
++            }
++
++            if (instr->type != nir_instr_type_intrinsic)
++               continue;
++
++            nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++            if (!ir3_nir_is_isam_ssbo_load(intr, state->compiler))
++               continue;
++
++            struct ssbo_buffer *buf =
++               get_buffer(state, get_buffer_key(intr), true);
++            if (!buf)
++               return;
++
++            buf->num_loads += weight;
++            state->num_loads += weight;
++         }
++      }
++   }
++}
++
++/* Select the buffers to move to ldib, the buffer with the fewest loads first.
++ * Move whole buffers while they fit into LDIB_SHARE_PCT of the TP
++ * instructions. Of the next buffer, move only as many loads as still fit.
++ */
++static bool
++select_ldib_buffers(struct balance_state *state)
++{
++   uint64_t total = (uint64_t)state->num_loads + state->num_tex;
++   unsigned budget = total * LDIB_SHARE_PCT / 100;
++   bool progress = false;
++
++   for (unsigned n = 0; n < state->num_buffers && budget > 0; n++) {
++      struct ssbo_buffer *smallest = NULL;
++      for (unsigned i = 0; i < state->num_buffers; i++) {
++         struct ssbo_buffer *buf = &state->buffers[i];
++         if (!buf->use_ldib &&
++             (!smallest || buf->num_loads < smallest->num_loads))
++            smallest = buf;
++      }
++
++      /* Keep at least half of the loads of the last buffer on isam. */
++      unsigned max = smallest->num_loads;
++      if (n == state->num_buffers - 1)
++         max /= 2;
++
++      if (max < smallest->num_loads || budget < smallest->num_loads) {
++         state->partial = smallest;
++         state->partial_budget = MIN2(budget, max);
++         state->partial_limit = max;
++         return progress || state->partial_budget > 0;
++      }
++
++      smallest->use_ldib = true;
++      budget -= smallest->num_loads;
++      progress = true;
++   }
++
++   return progress;
++}
++
++static bool
++move_loads_to_ldib(nir_function_impl *impl, struct balance_state *state)
++{
++   bool progress = false;
++
++   ir3_nir_foreach_main_block (block, impl) {
++      unsigned weight = get_block_weight(block);
++
++      nir_foreach_instr (instr, block) {
++         if (instr->type != nir_instr_type_intrinsic)
++            continue;
++
++         nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++         if (!ir3_nir_is_isam_ssbo_load(intr, state->compiler))
++            continue;
++
++         struct ssbo_buffer *buf =
++            get_buffer(state, get_buffer_key(intr), false);
++         if (!buf)
++            continue;
++
++         if (buf == state->partial) {
++            /* Allow rounding to the nearest load, but never move more
++             * than half of the last buffer.
++             */
++            if (weight > state->partial_limit ||
++                weight >= 2 * state->partial_budget)
++               continue;
++            state->partial_limit -= weight;
++            state->partial_budget -= MIN2(weight, state->partial_budget);
++         } else if (!buf->use_ldib) {
++            continue;
++         }
++
++         nir_intrinsic_set_access(
++            intr, nir_intrinsic_access(intr) | ACCESS_BYPASS_TP_HINT_IR3);
++         progress = true;
++      }
++   }
++
++   return nir_progress(progress, impl, nir_metadata_all);
++}
++
++bool
++ir3_nir_balance_ssbo_loads(nir_shader *shader, const struct ir3_compiler *compiler)
++{
++   struct balance_state state = {.compiler = compiler};
++
++   count_loads(shader, &state);
++
++   if (state.overflow || state.num_loads < MIN_LOADS)
++      return false;
++
++   if (!select_ldib_buffers(&state))
++      return false;
++
++   bool progress = false;
++   nir_foreach_function_impl (impl, shader)
++      progress |= move_loads_to_ldib(impl, &state);
++
++   return progress;
++}
+diff --git a/src/freedreno/ir3/ir3_nir_lower_io_offsets.c b/src/freedreno/ir3/ir3_nir_lower_io_offsets.c
+index 77d3b161c99d9451fbc6c264e9b6600a6b368567..1d4a29c8e5151b3c3885c281c9a6ec6086b34bd0 100644
+--- a/src/freedreno/ir3/ir3_nir_lower_io_offsets.c
++++ b/src/freedreno/ir3/ir3_nir_lower_io_offsets.c
+@@ -385,8 +385,7 @@ ir3_nir_max_imm_offset(nir_intrinsic_instr *intrin, const void *data)
+    case nir_intrinsic_load_ssbo_ir3:
+       if (!compiler->info->props.has_ssbo_imm_offsets)
+          return 0;
+-      if ((nir_intrinsic_access(intrin) & ACCESS_CAN_REORDER) &&
+-          !(compiler->options.storage_8bit && intrin->def.bit_size == 8))
++      if (ir3_nir_is_isam_ssbo_load(intrin, compiler))
+          return 255; /* isam.v */
+       return 127;    /* ldib.b */
+    case nir_intrinsic_store_ssbo_ir3:
+diff --git a/src/freedreno/ir3/ir3_nir_lower_tex_prefetch.c b/src/freedreno/ir3/ir3_nir_lower_tex_prefetch.c
+index 169865e9db68ebdb02c83012da947d849a1ad268..c023399c88d367f93af207d66a6d00889815a83d 100644
+--- a/src/freedreno/ir3/ir3_nir_lower_tex_prefetch.c
++++ b/src/freedreno/ir3/ir3_nir_lower_tex_prefetch.c
+@@ -216,17 +216,7 @@ lower_tex_prefetch_func(nir_function_impl *impl, ir3_prefetch_state *state)
+     * corresponds to the first block in the original program and texture fetches
+     * in the preamble are never pre-dispatchable.
+     */
+-   nir_block *block = nir_start_block(impl);
+-
+-   nir_if *nif = nir_block_get_following_if(block);
+-   if (nif) {
+-      nir_instr *cond = nir_def_instr(nif->condition.ssa);
+-      if (cond->type == nir_instr_type_intrinsic &&
+-          nir_instr_as_intrinsic(cond)->intrinsic ==
+-          nir_intrinsic_preamble_start_ir3) {
+-         block = nir_cf_node_as_block(nir_cf_node_next(&nif->cf_node));
+-      }
+-   }
++   nir_block *block = ir3_nir_after_preamble(impl);
+ 
+    bool progress = lower_tex_prefetch_block(block, state);
+ 
+diff --git a/src/freedreno/ir3/ir3_nir_opt_uniform_ssbo_loads.c b/src/freedreno/ir3/ir3_nir_opt_uniform_ssbo_loads.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..d18731de16e1fa2b5e9f407e994b5c3213179e04
+--- /dev/null
++++ b/src/freedreno/ir3/ir3_nir_opt_uniform_ssbo_loads.c
+@@ -0,0 +1,77 @@
++/*
++ * Copyright 2026 Igalia S.L.
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "ir3_nir.h"
++
++/*
++ * isam goes through the texture processor (TP). With ldib, the shader
++ * processor (SP) sends the load to UCHE itself, without the TP. If all fibers
++ * of a wave load from the same address, isam still does the work once for each
++ * fiber.
++ *
++ * This pass moves read-only vector loads with a uniform address to ldib, by
++ * adding ACCESS_BYPASS_TP_HINT_IR3. Scalar loads stay on isam.
++ *
++ * ldib time / isam time on A725, A740 and A750, uniform address:
++ * vec2 to vec4: 0.47-0.67, scalar: 1.2-3.5.
++ */
++
++static bool
++is_uniform_vector_load(nir_intrinsic_instr *intr)
++{
++   if (intr->intrinsic != nir_intrinsic_load_ssbo_ir3)
++      return false;
++
++   enum gl_access_qualifier access = nir_intrinsic_access(intr);
++   if (!(access & ACCESS_CAN_REORDER) || (access & ACCESS_BYPASS_TP_HINT_IR3))
++      return false;
++
++   if (intr->def.num_components < 2)
++      return false;
++
++   for (unsigned i = 0; i < 3; i++) {
++      if (nir_src_is_divergent(&intr->src[i]))
++         return false;
++   }
++
++   return true;
++}
++
++static bool
++opt_uniform_ssbo_loads_impl(nir_function_impl *impl)
++{
++   bool progress = false;
++
++   nir_metadata_require(impl, nir_metadata_divergence);
++
++   /* Skip the preamble, because it runs in one fiber. */
++   ir3_nir_foreach_main_block (block, impl) {
++      nir_foreach_instr (instr, block) {
++         if (instr->type != nir_instr_type_intrinsic)
++            continue;
++
++         nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++         if (!is_uniform_vector_load(intr))
++            continue;
++
++         nir_intrinsic_set_access(
++            intr, nir_intrinsic_access(intr) | ACCESS_BYPASS_TP_HINT_IR3);
++         progress = true;
++      }
++   }
++
++   return nir_progress(progress, impl, nir_metadata_all);
++}
++
++bool
++ir3_nir_opt_uniform_ssbo_loads(nir_shader *shader)
++{
++   bool progress = false;
++
++   nir_foreach_function_impl (impl, shader)
++      progress |= opt_uniform_ssbo_loads_impl(impl);
++
++   return progress;
++}
+diff --git a/src/freedreno/ir3/meson.build b/src/freedreno/ir3/meson.build
+index f87d270f13bb88813aca1853543e9d401e8d7217..21c172bfae143641002cb73b555d448d6e9523c5 100644
+--- a/src/freedreno/ir3/meson.build
++++ b/src/freedreno/ir3/meson.build
+@@ -100,6 +100,7 @@ libfreedreno_ir3_files = files(
+   'ir3_nir.c',
+   'ir3_nir.h',
+   'ir3_nir_analyze_ubo_ranges.c',
++  'ir3_nir_balance_ssbo_loads.c',
+   'ir3_nir_lower_64b.c',
+   'ir3_nir_lower_driver_params_to_ubo.c',
+   'ir3_nir_lower_load_barycentric_at_offset.c',
+@@ -111,6 +112,7 @@ libfreedreno_ir3_files = files(
+   'ir3_nir_lower_tex_prefetch.c',
+   'ir3_nir_lower_layer_id.c',
+   'ir3_nir_opt_preamble.c',
++  'ir3_nir_opt_uniform_ssbo_loads.c',
+   'ir3_opt_predicates.c',
+   'ir3_postsched.c',
+   'ir3_preamble.c',
+
+
