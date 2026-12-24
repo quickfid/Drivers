@@ -98,7 +98,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..a041d5dfafd9b8bf6fd7f7ec96880fa826eb0288
 --- /dev/null
 +++ b/src/freedreno/ir3/ir3_opt_absneg.c
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,200 @@
 +/*
 + * Copyright © 2025 Igalia S.L.
 + * SPDX-License-Identifier: MIT
@@ -258,8 +258,7 @@ index 0000000000000000000000000000000000000000..a041d5dfafd9b8bf6fd7f7ec96880fa8
 +         /* In order to remove a (sat)absneg, we'll have to move the (sat) to
 +          * the source instruction; bail out if it doesn't support (sat).
 +          */
-+         if ((absneg->flags & IR3_INSTR_SAT) &&
-+             !is_sat_compatible(src_instr->opc)) {
++         if (absneg->flags & IR3_INSTR_SAT) {
 +            continue;
 +         }
 +
