@@ -1,0 +1,43 @@
+diff --git a/src/freedreno/ir3/ir3_sched.c b/src/freedreno/ir3/ir3_sched.c
+index 5fbc46099d4e6c0f1e42521d97891868249da788..303bb0c0baa3dc6cf08a6d07d78d2be0973f1e42 100644
+--- a/src/freedreno/ir3/ir3_sched.c
++++ b/src/freedreno/ir3/ir3_sched.c
+@@ -183,7 +183,10 @@ sched_check_src_cond(struct ir3_instruction *instr,
+                                   struct ir3_sched_ctx *),
+                      struct ir3_sched_ctx *ctx)
+ {
+-   foreach_ssa_src (src, instr) {
++   foreach_ssa_src_n (src, i, instr) {
++      if (__is_false_dep(instr, i))
++         continue;
++
+       /* meta:split/collect aren't real instructions, the thing that
+        * we actually care about is *their* srcs
+        */
+@@ -717,12 +720,14 @@ should_defer(struct ir3_sched_ctx *ctx, struct ir3_instruction *instr)
+          return true;
+    }
+ 
++   bool sy_limit = ctx->sy_index - ctx->first_outstanding_sy_index >= 8;
++
+    /* We mostly just want to try to schedule another texture fetch
+     * before scheduling something that would (sy) sync, so we can
+     * limit this rule to cases where there are remaining texture
+     * fetches
+     */
+-   if (ctx->sy_delay && ctx->remaining_tex) {
++   if (ctx->sy_delay && ctx->remaining_tex && !sy_limit) {
+       if (sched_check_src_cond(instr, is_outstanding_sy, ctx))
+          return true;
+    }
+@@ -733,7 +738,7 @@ should_defer(struct ir3_sched_ctx *ctx, struct ir3_instruction *instr)
+     * and prevents unacceptably large increases in register pressure from too
+     * many outstanding texture instructions.
+     */
+-   if (ctx->sy_index - ctx->first_outstanding_sy_index >= 8 && is_sy_producer(instr))
++   if (sy_limit && is_sy_producer(instr))
+       return true;
+ 
+    if (ctx->ss_index - ctx->first_outstanding_ss_index >= 8 && is_ss_producer(instr))
+
+
