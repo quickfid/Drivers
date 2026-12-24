@@ -90,8 +90,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "Energy-Aware Autotuner (TEST): measures 2 GMEM + 2 SYSMEM frames on real Adreno 730 GPU timer, prefers GMEM within +8% time to cut DDR wattage, then locks permanently with 0 sampling overhead",
-    "ru": "ТЕСТ: Energy-Aware автотюнер — замеряет каждый проход по реальному таймеру GPU (2 GMEM + 2 SYSMEM), выбирает энергоэффективный GMEM при разнице до 8% и фиксирует режим навсегда (0 лишних замеров)",
+    "summary": "GMEM autotuner: 15% GMEM/SYSMEM hysteresis, bandwidth 11 -> 10, small-RP threshold 5 -> 3, and 1-in-8 steady-state sampling throttle (~87% fewer ZPASS_DONE & suballoc locks)",
+    "ru": "Автотюнер GMEM: 15% гистерезис GMEM/SYSMEM, множитель 11 → 10, порог малых проходов 5 → 3 и прореживание замеров 1 из 8 кадров после прогрева (-87% лишних ZPASS_DONE и блокировок)",
     "added_after": "1.0.17",
     "kind": "perf"
   },
@@ -163,6 +163,46 @@
     "summary": "Preserve hardware LRZ depth culling on sparse MRT render passes instead of disabling LRZ writes (Mesa MR 47371, not merged upstream)",
     "ru": "Сохранение аппаратного отсечения глубины LRZ на разреженных MRT-проходах: меньше перерисовки пикселей (MR !47371)",
     "added_after": "1.0.16",
+    "kind": "perf"
+  },
+  {
+    "file": "scripts/cs_and_sync_fastpath.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "64 KiB minimum initial command stream chunk for growable CS + 0/1-wait fast-path in kgsl_syncobj_merge()",
+    "ru": "Стартовый чанк командного буфера 64 КБ (меньше дробления draw calls на IB) + fast-path в kgsl_syncobj_merge() для 0–1 семафоров",
+    "added_after": "1.0.17",
+    "kind": "perf"
+  },
+  {
+    "file": "tu/0006-tu-expose-device-local-only-memory-type.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Expose a dedicated DEVICE_LOCAL-only memory type for native Vulkan apps",
+    "ru": "Отдельный тип памяти DEVICE_LOCAL-only для нативных Vulkan-приложений (лучше распределение GPU-буферов)",
+    "added_after": "1.0.17",
+    "kind": "perf"
+  },
+  {
+    "file": "scripts/tu_serialized_retained_nir.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Header preparation for serialized retained NIR in pipeline libraries",
+    "ru": "Подготовка заголовков для сжатого хранения retained NIR в библиотеках пайплайнов",
+    "added_after": "1.0.17",
+    "kind": "perf"
+  },
+  {
+    "file": "tu/0002-tu-keep-retained-lto-nir-serialized.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Keep retained pipeline-library NIR serialized in RAM to cut memory usage, mmap count and CPU cache misses",
+    "ru": "Сжатое (сериализованное) хранение NIR пайплайн-библиотек в ОЗУ: меньше расход памяти и промахов кэша CPU",
+    "added_after": "1.0.17",
     "kind": "perf"
   }
 ]
