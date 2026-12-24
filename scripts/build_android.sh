@@ -46,13 +46,14 @@ c_ld = '$ndk/ld.lld'
 cpp_ld = '$ndk/ld.lld'
 INI
 
-cflags="-D__ANDROID__ -O3 -march=armv8.2-a+fp16+dotprod -mtune=cortex-x2 -fno-plt -fno-math-errno -fno-trapping-math -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
-CFLAGS="$cflags" CXXFLAGS="$cflags -fno-rtti" meson setup "$work/build" "$work/mesa" \
+cflags="-D__ANDROID__ -O3 -march=armv8.2-a+fp16+dotprod -mtune=cortex-x2 -fno-plt -fno-math-errno -fno-trapping-math -ffunction-sections -fdata-sections -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
+ldflags="-Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed"
+CFLAGS="$cflags" CXXFLAGS="$cflags -fno-rtti" LDFLAGS="$ldflags" meson setup "$work/build" "$work/mesa" \
   --cross-file "$work/cross.ini" --native-file "$work/native.ini" --prefix "$work/install" \
   -Dbuildtype=release -Db_ndebug=true -Dstrip=true "${lto[@]}" \
   -Dplatforms=android -Dplatform-sdk-version=36 -Dandroid-stub=true \
   -Dandroid-libbacktrace=disabled -Dgallium-drivers= -Dvulkan-drivers=freedreno -Dvulkan-beta=true \
-  -Dfreedreno-kmds=kgsl -Degl=disabled -Dvideo-codecs=
+  -Dfreedreno-kmds=kgsl -Degl=disabled -Dvideo-codecs= -Dperfetto=false -Dgpuvis=false -Dlibunwind=disabled -Dvalgrind=disabled
 ninja -C "$work/build" -j "${BUILD_JOBS:-$(nproc)}" install
 cp "$work/install/lib/libvulkan_freedreno.so" "$out/"
 git -C "$work/mesa" rev-parse HEAD > "$out/mesa-commit"
