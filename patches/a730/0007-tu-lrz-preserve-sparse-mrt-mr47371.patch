@@ -1,0 +1,35 @@
+From c203f35eef0f22ccb312aaef78062ea3327781ae Mon Sep 17 00:00:00 2001
+From: utzcoz <utzcoz@outlook.com>
+Date: Sat, 12 Dec 2026 16:49:38 +0800
+Subject: [PATCH] tu/lrz: compare written attachments against
+ total_color_attachments
+
+In tu6_calc_blend_lrz(), total_color_attachments counts active color
+attachments while skipping VK_FORMAT_UNDEFINED (VK_ATTACHMENT_UNUSED)
+slots. Comparing written_color_attachments against cb->attachment_count
+instead caused sparse MRT render passes to return
+TU_LRZ_BLEND_READS_DEST_OR_PARTIAL_WRITE and disable LRZ writes for the
+rest of the render pass.
+
+Fixes: d1fe9a152e6 ("tu/lrz: Disable LRZ writes when draw doesn't write to all attachments")
+Generated-by: LLM
+---
+ src/freedreno/vulkan/tu_pipeline.cc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 18cb616ce439..9ab3cade9613 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -3271,7 +3271,7 @@ tu6_calc_blend_lrz(const struct vk_color_blend_state *cb,
+    if (written_color_attachments == 0)
+       return TU_LRZ_BLEND_ALL_COLOR_WRITES_SKIPPED;
+ 
+-   if (written_color_attachments < cb->attachment_count)
++   if (written_color_attachments < total_color_attachments)
+       return TU_LRZ_BLEND_READS_DEST_OR_PARTIAL_WRITE;
+ 
+    for (unsigned i = 0; i < cb->attachment_count; i++) {
+-- 
+GitLab
+
