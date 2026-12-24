@@ -16,14 +16,6 @@
     "ru": "Распознавание сжатых буферов UBWC на новых версиях Android"
   },
   {
-    "file": "scripts/apply_a7xx_gen1_quirks.py",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Disable early preamble and scalar predicates on A720 / A725 / A730",
-    "ru": "Ранний preamble и scalar predicates выключены на A720 / A725 / A730"
-  },
-  {
     "file": "scripts/add_aimapper_gralloc.py",
     "targets": [
       "a730"
@@ -122,5 +114,35 @@
     "ru": "Исправлен порядок типов кэшированной памяти Vulkan (патч Qualcomm) для оптимального выбора памяти буферов",
     "added_after": "1.0.10",
     "kind": "perf"
+  },
+  {
+    "file": "a730/0001-a7xx-gen1-mr45752-fixes.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "A7xx gen1 ir3 workarounds: FS-only descriptor prefetch, QCTDD07073560 early-preamble branch guard, no GPR reuse in alias.tex groups; re-enables early_preamble & scalar_predicates (Mesa MR 45752, not merged upstream)",
+    "ru": "A7xx gen1 (MR !45752): защита early_preamble от ветвлений (QCTDD07073560), предзагрузка дескрипторов только в FS, защита регистров alias.tex — вновь включены аппаратные early_preamble и scalar_predicates",
+    "added_after": "1.0.13",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0004-tu-reduce-pipeline-memory-usage-mr47572.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Pool of suballocators for pipeline GPU memory with exact trimming to cut memory waste and allocations (Mesa MR 47572, not merged upstream)",
+    "ru": "Пул субаллокаторов GPU-памяти пайплайнов с точной обрезкой размера (MR !47572): меньше расхода памяти и IOCTL при компиляции шейдеров",
+    "added_after": "1.0.13",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0005-tu-sparse-residency-image2d-a725-mr47479.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Enable sparseResidencyImage2D on A7xx gen1 (tested on A725/A730v3) without requiring ubwc_all_formats_compatible (Mesa MR 47479, not merged upstream)",
+    "ru": "Включена поддержка sparseResidencyImage2D на Adreno 725/730 (MR !47479)",
+    "added_after": "1.0.13",
+    "kind": "render"
   }
 ]

@@ -1,0 +1,1593 @@
+From f80a17b0a8d7d02dcb4df14ac5a04edd1bbe76c1 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Tue, 15 Dec 2026 14:16:44 +0100
+Subject: [PATCH 1/7] tu: Limit descriptor preloads on A6XX
+
+Preload packets cost CP time on every draw. On A6XX, preloading more
+than 16 descriptors per stage did not help in microbenchmarks.
+Microbenchmarks mostly agree with properitary driver behaviour,
+so we do the same.
+
+Also, with 16384 storage buffer bindings, the preload takes 65536 dwords,
+which overflows the 16-bit draw state size field, though that was
+harmless.
+
+Walk bindings in layout order for each stage so that earlier bindings
+take priority. Graphics stages share the UAV block, so they also
+share the limit of four storage descriptors.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_pipeline.cc | 350 ++++++++++++++--------------
+ 1 file changed, 170 insertions(+), 180 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 18cb616ce439..9ee357df2904 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -53,69 +53,143 @@ emit_load_state(struct tu_cs *cs, unsigned opcode, enum a6xx_state_type st,
+    tu_cs_emit_qw(cs, offset | (base << 28));
+ }
+ 
+-/* Combined image samplers need two CP_LOAD_STATE6 packets per array element and stage, and each packet costs CP time,
+- * so we have to put some limit to reduce CP overhead. From tests preloading more than 16 is never beneficial.
++/* Preload packets cost CP time on every draw. On A6XX, preloading more
++ * than 16 descriptors per stage did not help in microbenchmarks.
+  */
+-#define TU_MAX_PRELOAD_COMBINED_SAMPLERS_PER_STAGE 16
++
++enum tu_preload_type {
++   TU_PRELOAD_UBO,
++   TU_PRELOAD_TEXTURE,
++   TU_PRELOAD_SAMPLER,
++   TU_PRELOAD_COMBINED_SAMPLER,
++   /* All graphics stages share one storage descriptor limit. */
++   TU_PRELOAD_STORAGE,
++   TU_PRELOAD_TYPE_COUNT,
++};
++
++static constexpr unsigned tu_preload_max_descriptors[TU_PRELOAD_TYPE_COUNT] = {
++   [TU_PRELOAD_UBO] = 16,
++   [TU_PRELOAD_TEXTURE] = 16,
++   [TU_PRELOAD_SAMPLER] = 16,
++   [TU_PRELOAD_COMBINED_SAMPLER] = 16,
++   [TU_PRELOAD_STORAGE] = 4,
++};
++
++static constexpr unsigned TU_MAX_PRELOAD_PACKETS_PER_STAGE = 16;
++static constexpr unsigned TU_LOAD_STATE_PACKET_DWORDS = 4;
++/* A graphics pipeline has at most 5 stages. */
++static constexpr unsigned TU6_LOAD_STATE_MAX_DWORDS =
++   5 * TU_MAX_PRELOAD_PACKETS_PER_STAGE * TU_LOAD_STATE_PACKET_DWORDS;
++
++struct tu_preload_state {
++   struct tu_cs cs;
++   unsigned packets_left;
++   unsigned descriptors_left[TU_PRELOAD_TYPE_COUNT];
++};
+ 
+ static unsigned
+-tu6_load_state_size(struct tu_pipeline *pipeline,
+-                    struct tu_pipeline_layout *layout)
++tu_preload_take(struct tu_preload_state *preload, enum tu_preload_type type, unsigned count, unsigned packets)
+ {
+-   const unsigned load_state_size = 4;
+-   unsigned size = 0;
+-   for (unsigned i = 0; i < layout->num_sets; i++) {
+-      if (!(pipeline->active_desc_sets & (1u << i)))
+-         continue;
++   count = MIN2(count, preload->descriptors_left[type]);
++   if (count == 0 || preload->packets_left < packets)
++      return 0;
+ 
+-      struct tu_descriptor_set_layout *set_layout = layout->set[i].layout;
+-      for (unsigned j = 0; j < set_layout->binding_count; j++) {
+-         struct tu_descriptor_set_binding_layout *binding = &set_layout->binding[j];
+-         unsigned count = 0;
+-         /* See comment in tu6_emit_load_state(). */
+-         VkShaderStageFlags stages = pipeline->active_stages & binding->shader_stages;
+-         unsigned stage_count = util_bitcount(stages);
++   preload->descriptors_left[type] -= count;
++   preload->packets_left -= packets;
++   return count;
++}
+ 
+-         if (!binding->array_size)
+-            continue;
++static void
++emit_load_state_budgeted(struct tu_preload_state *preload,
++                         enum tu_preload_type type,
++                         unsigned opcode,
++                         enum a6xx_state_type st,
++                         enum a6xx_state_block sb,
++                         unsigned base,
++                         unsigned offset,
++                         unsigned count)
++{
++   count = tu_preload_take(preload, type, count, 1);
++   if (count)
++      emit_load_state(&preload->cs, opcode, st, sb, base, offset, count);
++}
+ 
+-         switch (binding->type) {
+-         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+-         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
+-         case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+-         case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+-         case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR:
+-            /* UAV-backed resources only need one packet for all graphics stages */
+-            if (stage_count)
+-               count += 1;
+-            break;
+-         case VK_DESCRIPTOR_TYPE_SAMPLER:
+-         case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+-         case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+-         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+-         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+-         case VK_DESCRIPTOR_TYPE_SAMPLE_WEIGHT_IMAGE_QCOM:
+-         case VK_DESCRIPTOR_TYPE_BLOCK_MATCH_IMAGE_QCOM:
+-            /* Textures and UBO's needs a packet for each stage */
+-            count = stage_count;
+-            break;
+-         case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+-            /* Because of how we pack combined images and samplers, we
+-             * currently can't use one packet for the whole array.
+-             */
+-            count = stage_count * MIN2(binding->array_size, TU_MAX_PRELOAD_COMBINED_SAMPLERS_PER_STAGE) * 2;
+-            break;
+-         case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+-         case VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK:
+-         case VK_DESCRIPTOR_TYPE_MUTABLE_EXT:
++static void
++tu6_emit_load_state_binding(struct tu_device *device,
++                            struct tu_pipeline *pipeline,
++                            struct tu_preload_state *preload,
++                            mesa_shader_stage stage,
++                            VkShaderStageFlags visited_stages,
++                            unsigned set,
++                            const struct tu_descriptor_set_binding_layout *binding)
++{
++   unsigned base = set;
++   unsigned offset = binding->offset / 4;
++   unsigned count = binding->array_size;
++
++   switch (binding->type) {
++   case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
++      assert(device->physical_device->reserved_set_idx >= 0);
++      base = device->physical_device->reserved_set_idx;
++      offset = (pipeline->program.dynamic_descriptor_offsets[set] + binding->dynamic_offset_offset) / 4;
++      FALLTHROUGH;
++   case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
++   case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
++   case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
++   case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: {
++      unsigned mul = binding->size / (FDL6_TEX_CONST_DWORDS * 4);
++      if (stage == MESA_SHADER_COMPUTE) {
++         emit_load_state_budgeted(preload, TU_PRELOAD_STORAGE, CP_LOAD_STATE6_FRAG, ST6_UAV, SB6_CS_SHADER, base,
++                                  offset, count * mul);
++      } else if (!(binding->shader_stages & visited_stages)) {
++         /* Only the first active stage that sees this binding preloads it
++          * into the shared UAV block.
++          */
++         emit_load_state_budgeted(preload, TU_PRELOAD_STORAGE, CP_LOAD_STATE6, ST6_SHADER, SB6_UAV, base, offset,
++                                  count * mul);
++      }
++      break;
++   }
++   case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
++   case VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK:
++   case VK_DESCRIPTOR_TYPE_MUTABLE_EXT:
++      break;
++   case VK_DESCRIPTOR_TYPE_SAMPLER:
++      emit_load_state_budgeted(preload, TU_PRELOAD_SAMPLER, tu6_stage2opcode(stage), ST6_SHADER, tu6_stage2texsb(stage),
++                               base, offset, count);
++      break;
++   case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
++   case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
++      emit_load_state_budgeted(preload, TU_PRELOAD_TEXTURE, tu6_stage2opcode(stage), ST6_CONSTANTS,
++                               tu6_stage2texsb(stage), base, offset, count);
++      break;
++   case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
++      assert(device->physical_device->reserved_set_idx >= 0);
++      base = device->physical_device->reserved_set_idx;
++      offset = (pipeline->program.dynamic_descriptor_offsets[set] + binding->dynamic_offset_offset) / 4;
++      FALLTHROUGH;
++   case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
++      emit_load_state_budgeted(preload, TU_PRELOAD_UBO, tu6_stage2opcode(stage), ST6_UBO, tu6_stage2shadersb(stage),
++                               base, offset, count);
++      break;
++   case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
++   case VK_DESCRIPTOR_TYPE_BLOCK_MATCH_IMAGE_QCOM:
++      /* Each array element needs one texture packet and one sampler packet. */
++      for (unsigned i = 0; i < count; i++) {
++         if (!tu_preload_take(preload, TU_PRELOAD_COMBINED_SAMPLER, 1, 2))
+             break;
+-         default:
+-            UNREACHABLE("bad descriptor type");
+-         }
+-         size += count * load_state_size;
++
++         unsigned tex_offset = offset + 2 * i * FDL6_TEX_CONST_DWORDS;
++         unsigned sam_offset = offset + (2 * i + 1) * FDL6_TEX_CONST_DWORDS;
++         emit_load_state(&preload->cs, tu6_stage2opcode(stage), ST6_CONSTANTS, tu6_stage2texsb(stage), base, tex_offset,
++                         1);
++         emit_load_state(&preload->cs, tu6_stage2opcode(stage), ST6_SHADER, tu6_stage2texsb(stage), base, sam_offset,
++                         1);
+       }
++      break;
++   default:
++      UNREACHABLE("bad descriptor type");
+    }
+-   return size;
+ }
+ 
+ static void
+@@ -123,140 +197,56 @@ tu6_emit_load_state(struct tu_device *device,
+                     struct tu_pipeline *pipeline,
+                     struct tu_pipeline_layout *layout)
+ {
+-   unsigned size = tu6_load_state_size(pipeline, layout);
+-   if (size == 0)
+-      return;
+-
+-   struct tu_cs cs;
+-   tu_cs_begin_sub_stream(&pipeline->cs, size, &cs);
++   struct tu_preload_state preload;
++   tu_cs_begin_sub_stream(&pipeline->cs, TU6_LOAD_STATE_MAX_DWORDS, &preload.cs);
++   preload.descriptors_left[TU_PRELOAD_STORAGE] = tu_preload_max_descriptors[TU_PRELOAD_STORAGE];
++
++   VkShaderStageFlags visited_stages = 0;
++   tu_foreach_stage(stage, pipeline->active_stages)
++   {
++      VkShaderStageFlags stage_bit = mesa_to_vk_shader_stage(stage);
++
++      preload.packets_left = TU_MAX_PRELOAD_PACKETS_PER_STAGE;
++      for (unsigned t = 0; t < TU_PRELOAD_TYPE_COUNT; t++) {
++         if (t != TU_PRELOAD_STORAGE)
++            preload.descriptors_left[t] = tu_preload_max_descriptors[t];
++      }
+ 
+-   unsigned combined_samplers_budget[MESA_SHADER_STAGES];
+-   for (unsigned s = 0; s < MESA_SHADER_STAGES; s++)
+-      combined_samplers_budget[s] = TU_MAX_PRELOAD_COMBINED_SAMPLERS_PER_STAGE;
++      for (unsigned i = 0; i < layout->num_sets && preload.packets_left; i++) {
++         /* Vulkan allows unused sets to remain unbound. Preloading from
++          * an invalid BINDLESS_BASE can cause a GPU fault.
++          */
++         if (!(pipeline->active_desc_sets & (1u << i)))
++            continue;
+ 
+-   for (unsigned i = 0; i < layout->num_sets; i++) {
+-      /* From 13.2.7. Descriptor Set Binding:
+-       *
+-       *    A compatible descriptor set must be bound for all set numbers that
+-       *    any shaders in a pipeline access, at the time that a draw or
+-       *    dispatch command is recorded to execute using that pipeline.
+-       *    However, if none of the shaders in a pipeline statically use any
+-       *    bindings with a particular set number, then no descriptor set need
+-       *    be bound for that set number, even if the pipeline layout includes
+-       *    a non-trivial descriptor set layout for that set number.
+-       *
+-       * This means that descriptor sets unused by the pipeline may have a
+-       * garbage or 0 BINDLESS_BASE register, which will cause context faults
+-       * when prefetching descriptors from these sets. Skip prefetching for
+-       * descriptors from them to avoid this. This is also an optimization,
+-       * since these prefetches would be useless.
+-       */
+-      if (!(pipeline->active_desc_sets & (1u << i)))
+-         continue;
++         struct tu_descriptor_set_layout *set_layout = layout->set[i].layout;
++         for (unsigned j = 0; j < set_layout->binding_count && preload.packets_left; j++) {
++            const struct tu_descriptor_set_binding_layout *binding = &set_layout->binding[j];
+ 
+-      struct tu_descriptor_set_layout *set_layout = layout->set[i].layout;
+-      for (unsigned j = 0; j < set_layout->binding_count; j++) {
+-         struct tu_descriptor_set_binding_layout *binding = &set_layout->binding[j];
+-         unsigned base = i;
+-         unsigned offset = binding->offset / 4;
+-         /* Note: amber sets VK_SHADER_STAGE_ALL for its descriptor layout, and
+-          * zink has descriptors for each stage in the push layout even if some
+-          * stages aren't present in a used pipeline.  We don't want to emit
+-          * loads for unused descriptors.
+-          */
+-         VkShaderStageFlags stages = pipeline->active_stages & binding->shader_stages;
+-         unsigned count = binding->array_size;
++            /* For variable counts, array_size is only an upper bound.
++             * The actual allocation may be smaller.
++             */
++            if (j == set_layout->binding_count - 1 && set_layout->has_variable_descriptors)
++               continue;
+ 
+-         /* If this is a variable-count descriptor, then the array_size is an
+-          * upper bound on the size, but we don't know how many descriptors
+-          * will actually be used. Therefore we can't pre-load them here.
+-          */
+-         if (j == set_layout->binding_count - 1 &&
+-             set_layout->has_variable_descriptors)
+-            continue;
++            /* Skip holes in the layout and bindings hidden from this stage. */
++            if (binding->array_size == 0 || !(binding->shader_stages & stage_bit))
++               continue;
+ 
+-         if (count == 0 || stages == 0)
+-            continue;
+-         switch (binding->type) {
+-         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
+-            assert(device->physical_device->reserved_set_idx >= 0);
+-            base = device->physical_device->reserved_set_idx;
+-            offset = (pipeline->program.dynamic_descriptor_offsets[i] +
+-                      binding->dynamic_offset_offset) / 4;
+-            FALLTHROUGH;
+-         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+-         case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+-         case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+-         case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: {
+-            unsigned mul = binding->size / (FDL6_TEX_CONST_DWORDS * 4);
+-            /* UAV-backed resources only need one packet for all graphics stages */
+-            if (stages & ~VK_SHADER_STAGE_COMPUTE_BIT) {
+-               emit_load_state(&cs, CP_LOAD_STATE6, ST6_SHADER, SB6_UAV,
+-                               base, offset, count * mul);
+-            }
+-            if (stages & VK_SHADER_STAGE_COMPUTE_BIT) {
+-               emit_load_state(&cs, CP_LOAD_STATE6_FRAG, ST6_UAV, SB6_CS_SHADER,
+-                               base, offset, count * mul);
+-            }
+-            break;
+-         }
+-         case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+-         case VK_DESCRIPTOR_TYPE_INLINE_UNIFORM_BLOCK:
+-         case VK_DESCRIPTOR_TYPE_MUTABLE_EXT:
+-            /* nothing - input attachments and inline uniforms don't use bindless */
+-            break;
+-         case VK_DESCRIPTOR_TYPE_SAMPLER:
+-         case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+-         case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER: {
+-            tu_foreach_stage(stage, stages) {
+-               emit_load_state(&cs, tu6_stage2opcode(stage),
+-                               binding->type == VK_DESCRIPTOR_TYPE_SAMPLER ?
+-                               ST6_SHADER : ST6_CONSTANTS,
+-                               tu6_stage2texsb(stage), base, offset, count);
+-            }
+-            break;
+-         }
+-         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+-            assert(device->physical_device->reserved_set_idx >= 0);
+-            base = device->physical_device->reserved_set_idx;
+-            offset = (pipeline->program.dynamic_descriptor_offsets[i] +
+-                      binding->dynamic_offset_offset) / 4;
+-            FALLTHROUGH;
+-         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: {
+-            tu_foreach_stage(stage, stages) {
+-               emit_load_state(&cs, tu6_stage2opcode(stage), ST6_UBO,
+-                               tu6_stage2shadersb(stage), base, offset, count);
+-            }
+-            break;
+-         }
+-         case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+-         case VK_DESCRIPTOR_TYPE_BLOCK_MATCH_IMAGE_QCOM: {
+-            tu_foreach_stage(stage, stages) {
+-               /* TODO: We could emit less CP_LOAD_STATE6 if we used
+-                * struct-of-arrays instead of array-of-structs.
+-                */
+-               unsigned num = MIN2(count, combined_samplers_budget[stage]);
+-               combined_samplers_budget[stage] -= num;
+-               for (unsigned i = 0; i < num; i++) {
+-                  unsigned tex_offset = offset + 2 * i * FDL6_TEX_CONST_DWORDS;
+-                  unsigned sam_offset = offset + (2 * i + 1) * FDL6_TEX_CONST_DWORDS;
+-                  emit_load_state(&cs, tu6_stage2opcode(stage),
+-                                  ST6_CONSTANTS, tu6_stage2texsb(stage),
+-                                  base, tex_offset, 1);
+-                  emit_load_state(&cs, tu6_stage2opcode(stage),
+-                                  ST6_SHADER, tu6_stage2texsb(stage),
+-                                  base, sam_offset, 1);
+-               }
+-            }
+-            break;
+-         }
+-         default:
+-            UNREACHABLE("bad descriptor type");
++            tu6_emit_load_state_binding(device, pipeline, &preload, stage, visited_stages, i, binding);
+          }
+       }
++
++      visited_stages |= stage_bit;
++   }
++
++   if (tu_cs_is_empty(&preload.cs)) {
++      /* An empty preload needs no draw state. */
++      tu_cs_end_sub_stream(&pipeline->cs, &preload.cs);
++      return;
+    }
+ 
+-   pipeline->load_state = tu_cs_end_draw_state(&pipeline->cs, &cs);
++   pipeline->load_state = tu_cs_end_draw_state(&pipeline->cs, &preload.cs);
+ }
+ 
+ struct tu_pipeline_builder
+@@ -1498,10 +1488,10 @@ tu_pipeline_allocate_cs(struct tu_device *dev,
+       if (set_combined_state(builder, pipeline,
+                              VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
+                              VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT)) {
+-         size += tu6_load_state_size(pipeline, layout);
++         size += TU6_LOAD_STATE_MAX_DWORDS;
+       }
+    } else {
+-      size += tu6_load_state_size(pipeline, layout);
++      size += TU6_LOAD_STATE_MAX_DWORDS;
+    }
+ 
+    /* Allocate the space for the pipeline out of the device's RO suballocator.
+-- 
+GitLab
+
+
+From 5775319ff388f443424e35412a184bef66363173 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Tue, 15 Dec 2026 14:18:40 +0100
+Subject: [PATCH 2/7] tu: Reclaim unused space in pipeline and shader
+ suballocations
+
+We have to reserve space for draw states before we know their size.
+A typical pipeline uses only half of its reservation. The unused
+space adds up when games keep thousands of pipelines alive.
+
+We can reclaim that space by moving the allocation offset back, but
+only if no other allocation has followed ours. For that we have to
+hold the lock until we finish emitting state. A single lock would
+serialize state emission across threads. A smiple solution is to use
+a pool of e.g. four suballocators and prefer the first available one
+so that a single thread still fills one BO at a time.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_cs.cc       | 46 +++++++++++++++
+ src/freedreno/vulkan/tu_cs.h        | 14 +++++
+ src/freedreno/vulkan/tu_device.cc   | 17 +++---
+ src/freedreno/vulkan/tu_device.h    |  7 +--
+ src/freedreno/vulkan/tu_pipeline.cc | 86 ++++++++++++++++-------------
+ src/freedreno/vulkan/tu_pipeline.h  | 13 +++++
+ src/freedreno/vulkan/tu_rmv.cc      |  4 +-
+ src/freedreno/vulkan/tu_rmv.h       |  4 +-
+ src/freedreno/vulkan/tu_shader.cc   | 46 ++++++---------
+ src/freedreno/vulkan/tu_suballoc.cc | 60 ++++++++++++++++++++
+ src/freedreno/vulkan/tu_suballoc.h  | 37 +++++++++++++
+ 11 files changed, 247 insertions(+), 87 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_cs.cc b/src/freedreno/vulkan/tu_cs.cc
+index 57508f820678..d0a95bd1cf26 100644
+--- a/src/freedreno/vulkan/tu_cs.cc
++++ b/src/freedreno/vulkan/tu_cs.cc
+@@ -87,6 +87,52 @@ tu_cs_init_suballoc(struct tu_cs *cs, struct tu_device *device,
+    cs->refcount_bo = tu_bo_get_ref(suballoc_bo->bo);
+ }
+ 
++/**
++ * Reserve max_size dwords. The suballocator stays locked until
++ * tu_cs_suballoc_end() so we can return any unused space.
++ */
++VkResult
++tu_cs_suballoc_begin(struct tu_cs *cs,
++                     struct tu_device *device,
++                     struct tu_suballoc_pool *pool,
++                     uint32_t max_size,
++                     struct tu_suballoc_bo *bo,
++                     struct tu_suballoc_pool_entry **entry)
++{
++   *entry = tu_suballoc_pool_lock(pool);
++   VkResult result = tu_suballoc_bo_alloc(bo, &(*entry)->suballoc, max_size * sizeof(uint32_t), 128);
++   if (result != VK_SUCCESS) {
++      tu_suballoc_pool_unlock(*entry);
++      return result;
++   }
++
++   tu_cs_init_suballoc(cs, device, bo);
++   return VK_SUCCESS;
++}
++
++/**
++ * Return unused space before another thread can allocate from this BO.
++ */
++void
++tu_cs_suballoc_end(struct tu_cs *cs, struct tu_suballoc_bo *bo, struct tu_suballoc_pool_entry *entry)
++{
++   uint32_t *start = static_cast<uint32_t *>(tu_suballoc_bo_map(bo));
++   assert(cs->cur >= start && cs->cur <= cs->end);
++   uint32_t size = (cs->cur - start) * sizeof(uint32_t);
++
++   tu_suballoc_bo_trim(&entry->suballoc, bo, size);
++   cs->end = cs->cur;
++
++   if (size == 0) {
++      tu_cs_finish(cs);
++      memset(cs, 0, sizeof(*cs));
++      tu_suballoc_bo_free(&entry->suballoc, bo);
++      memset(bo, 0, sizeof(*bo));
++   }
++
++   tu_suballoc_pool_unlock(entry);
++}
++
+ /**
+  * Finish and release all resources owned by a command stream.
+  */
+diff --git a/src/freedreno/vulkan/tu_cs.h b/src/freedreno/vulkan/tu_cs.h
+index 4c1bef2f8634..6422af3b197a 100644
+--- a/src/freedreno/vulkan/tu_cs.h
++++ b/src/freedreno/vulkan/tu_cs.h
+@@ -258,6 +258,20 @@ void
+ tu_cs_init_suballoc(struct tu_cs *cs, struct tu_device *device,
+                     struct tu_suballoc_bo *bo);
+ 
++struct tu_suballoc_pool;
++struct tu_suballoc_pool_entry;
++
++VkResult
++tu_cs_suballoc_begin(struct tu_cs *cs,
++                     struct tu_device *device,
++                     struct tu_suballoc_pool *pool,
++                     uint32_t max_size,
++                     struct tu_suballoc_bo *bo,
++                     struct tu_suballoc_pool_entry **entry);
++
++void
++tu_cs_suballoc_end(struct tu_cs *cs, struct tu_suballoc_bo *bo, struct tu_suballoc_pool_entry *entry);
++
+ void
+ tu_cs_finish(struct tu_cs *cs);
+ 
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index d735338ca9b6..c0bbaae447c3 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -2849,7 +2849,6 @@ static void
+ tu_device_destroy_mutexes(struct tu_device *device)
+ {
+    mtx_destroy(&device->bo_mutex);
+-   mtx_destroy(&device->pipeline_mutex);
+    mtx_destroy(&device->kgsl_profiling_mutex);
+    mtx_destroy(&device->event_mutex);
+    mtx_destroy(&device->trace_mutex);
+@@ -2971,7 +2970,6 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+    device->vk.get_timestamp = tu_device_get_timestamp;
+ 
+    mtx_init(&device->bo_mutex, mtx_plain);
+-   mtx_init(&device->pipeline_mutex, mtx_plain);
+    mtx_init(&device->kgsl_profiling_mutex, mtx_plain);
+    mtx_init(&device->event_mutex, mtx_plain);
+    mtx_init(&device->trace_mutex, mtx_plain);
+@@ -3114,12 +3112,10 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+    if (device->vk.enabled_features.customBorderColors)
+       global_size += TU_BORDER_COLOR_COUNT * sizeof(struct bcolor_entry);
+ 
+-   tu_bo_suballocator_init(
+-      &device->pipeline_suballoc, device, 128 * 1024,
+-      static_cast<enum tu_bo_alloc_flags>(TU_BO_ALLOC_GPU_READ_ONLY |
+-                                          TU_BO_ALLOC_ALLOW_DUMP |
+-                                          TU_BO_ALLOC_INTERNAL_RESOURCE),
+-      "pipeline_suballoc");
++   tu_suballoc_pool_init(&device->pipeline_suballoc, device, 128 * 1024,
++                         static_cast<enum tu_bo_alloc_flags>(TU_BO_ALLOC_GPU_READ_ONLY | TU_BO_ALLOC_ALLOW_DUMP |
++                                                             TU_BO_ALLOC_INTERNAL_RESOURCE),
++                         "pipeline_suballoc");
+    if (is_kgsl(physical_device->instance)) {
+       tu_bo_suballocator_init(&device->kgsl_profiling_suballoc, device,
+                               128 * 1024, TU_BO_ALLOC_INTERNAL_RESOURCE,
+@@ -3358,9 +3354,10 @@ fail_null_accel_struct:
+ fail_global_bo_map:
+    TU_RMV(resource_destroy, device, device->global_bo);
+    tu_bo_finish(device, device->global_bo);
++fail_global_bo:
++   tu_suballoc_pool_finish(&device->pipeline_suballoc);
+    vk_free(&device->vk.alloc, device->submit_bo_list);
+    util_dynarray_fini(&device->dump_bo_list);
+-fail_global_bo:
+    if (physical_device->has_set_iova)
+       util_vma_heap_finish(&device->vma);
+ fail_free_zombie_vma:
+@@ -3448,7 +3445,7 @@ tu_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+ 
+    fd_perfcntr_state_free(device->perfcntrs);
+ 
+-   tu_bo_suballocator_finish(&device->pipeline_suballoc);
++   tu_suballoc_pool_finish(&device->pipeline_suballoc);
+    tu_bo_suballocator_finish(&device->kgsl_profiling_suballoc);
+    tu_bo_suballocator_finish(&device->event_suballoc);
+    tu_bo_suballocator_finish(&device->vis_stream_suballocator);
+diff --git a/src/freedreno/vulkan/tu_device.h b/src/freedreno/vulkan/tu_device.h
+index 0ef3a06d6df7..ffaf0b6fef89 100644
+--- a/src/freedreno/vulkan/tu_device.h
++++ b/src/freedreno/vulkan/tu_device.h
+@@ -349,11 +349,8 @@ struct tu_device
+ 
+    uint32_t implicit_sync_bo_count;
+ 
+-   /* Device-global BO suballocator for reducing BO management overhead for
+-    * (read-only) pipeline state.  Synchronized by pipeline_mutex.
+-    */
+-   struct tu_suballocator pipeline_suballoc;
+-   mtx_t pipeline_mutex;
++   /* Pipelines and shaders share read-only BOs to reduce submission overhead. */
++   struct tu_suballoc_pool pipeline_suballoc;
+ 
+    /* KGSL requires a small chunk of GPU mem to retrieve raw GPU time on
+     * each submission.
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 9ee357df2904..059c0c8e27c9 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -1469,12 +1469,45 @@ set_combined_state(struct tu_pipeline_builder *builder,
+ 
+ #define TU6_EMIT_VERTEX_INPUT_MAX_DWORDS (MAX_VERTEX_ATTRIBS * 2 + 1)
+ 
++VkResult
++tu_pipeline_cs_begin(struct tu_device *dev,
++                     struct tu_cs *cs,
++                     struct tu_suballoc_bo *bo,
++                     uint32_t max_size,
++                     struct tu_suballoc_pool_entry **entry)
++{
++   /* Pipelines can outlive their cache, so the device owns the pool.
++    * The cache does not synchronize pipeline destruction.
++    */
++   return tu_cs_suballoc_begin(cs, dev, &dev->pipeline_suballoc, max_size, bo, entry);
++}
++
++void
++tu_pipeline_cs_end(struct tu_cs *cs, struct tu_suballoc_bo *bo, struct tu_suballoc_pool_entry *entry)
++{
++   tu_cs_suballoc_end(cs, bo, entry);
++   if (bo->bo)
++      TU_RMV(cs_suballoc_create, cs->device, bo);
++}
++
++void
++tu_pipeline_cs_free(struct tu_device *dev, struct tu_cs *cs, struct tu_suballoc_bo *bo)
++{
++   tu_cs_finish(cs);
++
++   if (bo->bo) {
++      TU_RMV(resource_destroy, dev, bo);
++      tu_suballoc_pool_free(&dev->pipeline_suballoc, bo);
++   }
++}
++
+ static VkResult
+ tu_pipeline_allocate_cs(struct tu_device *dev,
+                         struct tu_pipeline *pipeline,
+                         struct tu_pipeline_layout *layout,
+                         struct tu_pipeline_builder *builder,
+-                        const struct ir3_shader_variant *compute)
++                        const struct ir3_shader_variant *compute,
++                        struct tu_suballoc_pool_entry **entry)
+ {
+    uint32_t size = 1024;
+ 
+@@ -1494,28 +1527,7 @@ tu_pipeline_allocate_cs(struct tu_device *dev,
+       size += TU6_LOAD_STATE_MAX_DWORDS;
+    }
+ 
+-   /* Allocate the space for the pipeline out of the device's RO suballocator.
+-    *
+-    * Sub-allocating BOs saves memory and also kernel overhead in refcounting of
+-    * BOs at exec time.
+-    *
+-    * The pipeline cache would seem like a natural place to stick the
+-    * suballocator, except that it is not guaranteed to outlive the pipelines
+-    * created from it, so you can't store any long-lived state there, and you
+-    * can't use its EXTERNALLY_SYNCHRONIZED flag to avoid atomics because
+-    * pipeline destroy isn't synchronized by the cache.
+-    */
+-   mtx_lock(&dev->pipeline_mutex);
+-   VkResult result = tu_suballoc_bo_alloc(&pipeline->bo, &dev->pipeline_suballoc,
+-                                          size * 4, 128);
+-   mtx_unlock(&dev->pipeline_mutex);
+-   if (result != VK_SUCCESS)
+-      return result;
+-
+-   TU_RMV(cmd_buffer_suballoc_bo_create, dev, &pipeline->bo);
+-   tu_cs_init_suballoc(&pipeline->cs, dev, &pipeline->bo);
+-
+-   return VK_SUCCESS;
++   return tu_pipeline_cs_begin(dev, &pipeline->cs, &pipeline->bo, size, entry);
+ }
+ 
+ static void
+@@ -4522,12 +4534,7 @@ tu_pipeline_finish(struct tu_pipeline *pipeline,
+                    struct tu_device *dev,
+                    const VkAllocationCallbacks *alloc)
+ {
+-   tu_cs_finish(&pipeline->cs);
+-   TU_RMV(resource_destroy, dev, &pipeline->bo);
+-
+-   mtx_lock(&dev->pipeline_mutex);
+-   tu_suballoc_bo_free(&dev->pipeline_suballoc, &pipeline->bo);
+-   mtx_unlock(&dev->pipeline_mutex);
++   tu_pipeline_cs_free(dev, &pipeline->cs, &pipeline->bo);
+ 
+    if (pipeline->type == TU_PIPELINE_GRAPHICS_LIB) {
+       struct tu_graphics_lib_pipeline *library =
+@@ -4631,18 +4638,17 @@ tu_pipeline_builder_build(struct tu_pipeline_builder *builder,
+       }
+    }
+ 
+-   result = tu_pipeline_allocate_cs(builder->device, *pipeline,
+-                                    &builder->layout, builder, NULL);
+-
++   struct tu_suballoc_pool_entry *suballoc;
++   result = tu_pipeline_allocate_cs(builder->device, *pipeline, &builder->layout, builder, NULL, &suballoc);
++   if (result != VK_SUCCESS) {
++      tu_pipeline_finish(*pipeline, builder->device, builder->alloc);
++      vk_object_free(&builder->device->vk, builder->alloc, *pipeline);
++      return result;
++   }
+ 
+    if (set_combined_state(builder, *pipeline,
+                           VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
+                           VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT)) {
+-      if (result != VK_SUCCESS) {
+-         vk_object_free(&builder->device->vk, builder->alloc, *pipeline);
+-         return result;
+-      }
+-
+       tu_emit_program_state<CHIP>(&(*pipeline)->cs, &(*pipeline)->program,
+                                   (*pipeline)->shaders);
+ 
+@@ -4670,6 +4676,7 @@ tu_pipeline_builder_build(struct tu_pipeline_builder *builder,
+    }
+ 
+    tu_pipeline_builder_emit_state<CHIP>(builder, *pipeline);
++   tu_pipeline_cs_end(&(*pipeline)->cs, &(*pipeline)->bo, suballoc);
+ 
+    if ((*pipeline)->type == TU_PIPELINE_GRAPHICS_LIB) {
+       struct tu_graphics_lib_pipeline *library =
+@@ -5112,7 +5119,8 @@ tu_compute_pipeline_create(VkDevice device,
+    tu_pipeline_set_linkage(&pipeline->base.program.link[MESA_SHADER_COMPUTE],
+                            &shader->const_state, v);
+ 
+-   result = tu_pipeline_allocate_cs(dev, &pipeline->base, layout, NULL, v);
++   struct tu_suballoc_pool_entry *suballoc;
++   result = tu_pipeline_allocate_cs(dev, &pipeline->base, layout, NULL, v, &suballoc);
+    if (result != VK_SUCCESS)
+       goto fail;
+ 
+@@ -5123,6 +5131,8 @@ tu_compute_pipeline_create(VkDevice device,
+       tu6_emit_load_state(dev, &pipeline->base, layout);
+    }
+ 
++   tu_pipeline_cs_end(&pipeline->base.cs, &pipeline->base.bo, suballoc);
++
+    tu_append_executable(&pipeline->base, v, nir_initial_disasm);
+ 
+    pipeline->instrlen = v->instrlen;
+diff --git a/src/freedreno/vulkan/tu_pipeline.h b/src/freedreno/vulkan/tu_pipeline.h
+index f9b4c7c091b9..03fc4bf8293c 100644
+--- a/src/freedreno/vulkan/tu_pipeline.h
++++ b/src/freedreno/vulkan/tu_pipeline.h
+@@ -293,6 +293,19 @@ TU_DECL_PIPELINE_DOWNCAST(graphics, TU_PIPELINE_GRAPHICS)
+ TU_DECL_PIPELINE_DOWNCAST(graphics_lib, TU_PIPELINE_GRAPHICS_LIB)
+ TU_DECL_PIPELINE_DOWNCAST(compute, TU_PIPELINE_COMPUTE)
+ 
++VkResult
++tu_pipeline_cs_begin(struct tu_device *dev,
++                     struct tu_cs *cs,
++                     struct tu_suballoc_bo *bo,
++                     uint32_t max_size,
++                     struct tu_suballoc_pool_entry **entry);
++
++void
++tu_pipeline_cs_end(struct tu_cs *cs, struct tu_suballoc_bo *bo, struct tu_suballoc_pool_entry *entry);
++
++void
++tu_pipeline_cs_free(struct tu_device *dev, struct tu_cs *cs, struct tu_suballoc_bo *bo);
++
+ VkOffset2D tu_fdm_per_bin_offset(VkExtent2D frag_area, VkRect2D bin,
+                                  VkOffset2D common_bin_offset);
+ 
+diff --git a/src/freedreno/vulkan/tu_rmv.cc b/src/freedreno/vulkan/tu_rmv.cc
+index 02c60baa7595..33998d3dda52 100644
+--- a/src/freedreno/vulkan/tu_rmv.cc
++++ b/src/freedreno/vulkan/tu_rmv.cc
+@@ -384,8 +384,8 @@ tu_rmv_log_cmd_buffer_bo_create(struct tu_device *device,
+ }
+ 
+ void
+-tu_rmv_log_cmd_buffer_suballoc_bo_create(struct tu_device *device,
+-                                         struct tu_suballoc_bo *suballoc_bo)
++tu_rmv_log_cs_suballoc_create(struct tu_device *device,
++                              struct tu_suballoc_bo *suballoc_bo)
+ {
+    tu_rmv_log_command_allocator_create(device, suballoc_bo,
+                                        suballoc_bo->iova, suballoc_bo->size);
+diff --git a/src/freedreno/vulkan/tu_rmv.h b/src/freedreno/vulkan/tu_rmv.h
+index 2dbe36a5fde6..9f06f1ce2b52 100644
+--- a/src/freedreno/vulkan/tu_rmv.h
++++ b/src/freedreno/vulkan/tu_rmv.h
+@@ -53,8 +53,8 @@ void
+ tu_rmv_log_cmd_buffer_bo_create(struct tu_device *device,
+                                 struct tu_bo *bo);
+ void
+-tu_rmv_log_cmd_buffer_suballoc_bo_create(struct tu_device *device,
+-                                         struct tu_suballoc_bo *suballoc_bo);
++tu_rmv_log_cs_suballoc_create(struct tu_device *device,
++                              struct tu_suballoc_bo *suballoc_bo);
+ void
+ tu_rmv_log_query_pool_create(struct tu_device *device,
+                              struct tu_query_pool *query_pool);
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 2b6a60f919bd..c67405176598 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -23,7 +23,6 @@
+ #include "tu_device.h"
+ #include "tu_lrz.h"
+ #include "tu_pipeline.h"
+-#include "tu_rmv.h"
+ #include "tu_sampler.h"
+ #include "tu_subsampled_image.h"
+ 
+@@ -3254,14 +3253,6 @@ tu_upload_shader(struct tu_device *dev,
+          size += vpc_size;
+    }
+ 
+-   mtx_lock(&dev->pipeline_mutex);
+-   VkResult result = tu_suballoc_bo_alloc(&shader->bo, &dev->pipeline_suballoc,
+-                                          size * 4, 128);
+-   mtx_unlock(&dev->pipeline_mutex);
+-
+-   if (result != VK_SUCCESS)
+-      return result;
+-
+    uint32_t pvtmem_size = v->pvtmem_size;
+    bool per_wave = v->pvtmem_per_wave;
+ 
+@@ -3291,17 +3282,20 @@ tu_upload_shader(struct tu_device *dev,
+ 
+    struct tu_pvtmem_config pvtmem_config;
+ 
+-   result = tu_setup_pvtmem(dev, shader, &pvtmem_config, pvtmem_size, per_wave);
++   VkResult result = tu_setup_pvtmem(dev, shader, &pvtmem_config, pvtmem_size, per_wave);
++   if (result != VK_SUCCESS)
++      return result;
++
++   struct tu_suballoc_pool_entry *suballoc;
++   result = tu_pipeline_cs_begin(dev, &shader->cs, &shader->bo, size, &suballoc);
+    if (result != VK_SUCCESS) {
+-      mtx_lock(&dev->pipeline_mutex);
+-      tu_suballoc_bo_free(&dev->pipeline_suballoc, &shader->bo);
+-      mtx_unlock(&dev->pipeline_mutex);
++      if (shader->pvtmem_bo) {
++         tu_bo_finish(dev, shader->pvtmem_bo);
++         shader->pvtmem_bo = NULL;
++      }
+       return result;
+    }
+ 
+-   TU_RMV(cmd_buffer_suballoc_bo_create, dev, &shader->bo);
+-   tu_cs_init_suballoc(&shader->cs, dev, &shader->bo);
+-
+    uint64_t iova = tu_upload_variant(&shader->cs, v);
+    uint64_t binning_iova = tu_upload_variant(&shader->cs, binning);
+    uint64_t safe_const_iova = tu_upload_variant(&shader->cs, safe_const);
+@@ -3371,6 +3365,8 @@ tu_upload_shader(struct tu_device *dev,
+       }
+    }
+ 
++   tu_pipeline_cs_end(&shader->cs, &shader->bo, suballoc);
++
+    return VK_SUCCESS;
+ }
+ 
+@@ -4155,25 +4151,20 @@ tu_empty_shader_create(struct tu_device *dev,
+    if (!shader)
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
+-   mtx_lock(&dev->pipeline_mutex);
+-   VkResult result = tu_suballoc_bo_alloc(&shader->bo, &dev->pipeline_suballoc,
+-                                          32 * 4, 128);
+-   mtx_unlock(&dev->pipeline_mutex);
+-
++   struct tu_suballoc_pool_entry *suballoc;
++   VkResult result = tu_pipeline_cs_begin(dev, &shader->cs, &shader->bo, 32, &suballoc);
+    if (result != VK_SUCCESS) {
+       vk_free(&dev->vk.alloc, shader);
+       return result;
+    }
+ 
+-   TU_RMV(cmd_buffer_suballoc_bo_create, dev, &shader->bo);
+-   tu_cs_init_suballoc(&shader->cs, dev, &shader->bo);
+-
+    struct tu_pvtmem_config pvtmem_config = { };
+ 
+    struct tu_cs sub_cs;
+    tu_cs_begin_sub_stream(&shader->cs, 32, &sub_cs);
+    TU_CALLX(dev, tu6_emit_variant)(&sub_cs, stage, NULL, &pvtmem_config, 0, 0);
+    shader->state = tu_cs_end_draw_state(&shader->cs, &sub_cs);
++   tu_pipeline_cs_end(&shader->cs, &shader->bo, suballoc);
+ 
+    *shader_out = shader;
+    return VK_SUCCESS;
+@@ -4263,12 +4254,7 @@ void
+ tu_shader_destroy(struct tu_device *dev,
+                   struct tu_shader *shader)
+ {
+-   tu_cs_finish(&shader->cs);
+-   TU_RMV(resource_destroy, dev, &shader->bo);
+-
+-   mtx_lock(&dev->pipeline_mutex);
+-   tu_suballoc_bo_free(&dev->pipeline_suballoc, &shader->bo);
+-   mtx_unlock(&dev->pipeline_mutex);
++   tu_pipeline_cs_free(dev, &shader->cs, &shader->bo);
+ 
+    if (shader->pvtmem_bo)
+       tu_bo_finish(dev, shader->pvtmem_bo);
+diff --git a/src/freedreno/vulkan/tu_suballoc.cc b/src/freedreno/vulkan/tu_suballoc.cc
+index 81eadc8d4c1a..b856d7b90cba 100644
+--- a/src/freedreno/vulkan/tu_suballoc.cc
++++ b/src/freedreno/vulkan/tu_suballoc.cc
+@@ -104,6 +104,18 @@ tu_suballoc_bo_alloc(struct tu_suballoc_bo *suballoc_bo,
+    return VK_SUCCESS;
+ }
+ 
++/* Only the last allocation can shrink without leaving a gap. */
++void
++tu_suballoc_bo_trim(struct tu_suballocator *suballoc, struct tu_suballoc_bo *suballoc_bo, uint32_t size)
++{
++   assert(size <= suballoc_bo->size);
++   assert(suballoc->bo == suballoc_bo->bo);
++   assert(suballoc_bo->iova + suballoc_bo->size == suballoc->bo->iova + suballoc->next_offset);
++
++   suballoc->next_offset -= suballoc_bo->size - size;
++   suballoc_bo->size = size;
++}
++
+ void
+ tu_suballoc_bo_free(struct tu_suballocator *suballoc, struct tu_suballoc_bo *bo)
+ {
+@@ -127,3 +139,51 @@ tu_suballoc_bo_map(struct tu_suballoc_bo *bo)
+ {
+    return static_cast<char *>(bo->bo->map) + (bo->iova - bo->bo->iova);
+ }
++
++void
++tu_suballoc_pool_init(struct tu_suballoc_pool *pool,
++                      struct tu_device *dev,
++                      uint32_t default_size,
++                      enum tu_bo_alloc_flags flags,
++                      const char *name)
++{
++   memset(pool, 0, sizeof(*pool));
++   for (unsigned i = 0; i < TU_SUBALLOC_POOL_SIZE; i++) {
++      tu_bo_suballocator_init(&pool->entries[i].suballoc, dev, default_size, flags, name);
++      mtx_init(&pool->entries[i].lock, mtx_plain);
++   }
++}
++
++void
++tu_suballoc_pool_finish(struct tu_suballoc_pool *pool)
++{
++   for (unsigned i = 0; i < TU_SUBALLOC_POOL_SIZE; i++) {
++      tu_bo_suballocator_finish(&pool->entries[i].suballoc);
++      mtx_destroy(&pool->entries[i].lock);
++   }
++}
++
++/* If all entries are busy, spread waiters across the pool. */
++struct tu_suballoc_pool_entry *
++tu_suballoc_pool_lock(struct tu_suballoc_pool *pool)
++{
++   for (unsigned i = 0; i < TU_SUBALLOC_POOL_SIZE; i++) {
++      if (mtx_trylock(&pool->entries[i].lock) == thrd_success)
++         return &pool->entries[i];
++   }
++
++   unsigned i = p_atomic_inc_return(&pool->next) % TU_SUBALLOC_POOL_SIZE;
++   mtx_lock(&pool->entries[i].lock);
++   return &pool->entries[i];
++}
++
++/* Freeing drops a BO reference or caches the last one. Neither operation
++ * needs the original suballocator.
++ */
++void
++tu_suballoc_pool_free(struct tu_suballoc_pool *pool, struct tu_suballoc_bo *bo)
++{
++   struct tu_suballoc_pool_entry *entry = tu_suballoc_pool_lock(pool);
++   tu_suballoc_bo_free(&entry->suballoc, bo);
++   tu_suballoc_pool_unlock(entry);
++}
+diff --git a/src/freedreno/vulkan/tu_suballoc.h b/src/freedreno/vulkan/tu_suballoc.h
+index 0c82d0b62d16..a57af1af8ea2 100644
+--- a/src/freedreno/vulkan/tu_suballoc.h
++++ b/src/freedreno/vulkan/tu_suballoc.h
+@@ -55,7 +55,44 @@ tu_suballoc_bo_alloc(struct tu_suballoc_bo *suballoc_bo, struct tu_suballocator
+ void *
+ tu_suballoc_bo_map(struct tu_suballoc_bo *bo);
+ 
++void
++tu_suballoc_bo_trim(struct tu_suballocator *suballoc, struct tu_suballoc_bo *suballoc_bo, uint32_t size);
++
+ void
+ tu_suballoc_bo_free(struct tu_suballocator *suballoc, struct tu_suballoc_bo *bo);
+ 
++/* Separate locks let several threads emit pipeline state in parallel. */
++static constexpr unsigned TU_SUBALLOC_POOL_SIZE = 4;
++
++struct tu_suballoc_pool_entry {
++   struct tu_suballocator suballoc;
++   mtx_t lock;
++};
++
++struct tu_suballoc_pool {
++   struct tu_suballoc_pool_entry entries[TU_SUBALLOC_POOL_SIZE];
++   uint32_t next;
++};
++
++void
++tu_suballoc_pool_init(struct tu_suballoc_pool *pool,
++                      struct tu_device *dev,
++                      uint32_t default_size,
++                      enum tu_bo_alloc_flags flags,
++                      const char *name);
++void
++tu_suballoc_pool_finish(struct tu_suballoc_pool *pool);
++
++struct tu_suballoc_pool_entry *
++tu_suballoc_pool_lock(struct tu_suballoc_pool *pool);
++
++static inline void
++tu_suballoc_pool_unlock(struct tu_suballoc_pool_entry *entry)
++{
++   mtx_unlock(&entry->lock);
++}
++
++void
++tu_suballoc_pool_free(struct tu_suballoc_pool *pool, struct tu_suballoc_bo *bo);
++
+ #endif /* TU_SUBALLOC_H */
+-- 
+GitLab
+
+
+From e860682d80b2337fdba21286bb3ee4e3bbcf5382 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Tue, 15 Dec 2026 14:57:55 +0100
+Subject: [PATCH 3/7] tu: Reserve 2048 dwords for the pipeline command stream
+
+A draw state could exceed its reservation even when the pipeline
+had space left. For example, the VPC reservation was too small for
+streamout with multiple streams.
+
+Reserve 2048 dwords for the whole command stream and return unused
+space after emission. Let program configuration, VPC state and
+descriptor preloads use the remaining space. Keep the existing size
+checks for draw states shared with command buffers.
+
+Compute pipelines only need this space for descriptor preloads,
+which we skip on A7XX and later.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_cs.h        |  7 ++++
+ src/freedreno/vulkan/tu_pipeline.cc | 58 ++++++++---------------------
+ 2 files changed, 23 insertions(+), 42 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_cs.h b/src/freedreno/vulkan/tu_cs.h
+index 6422af3b197a..a0bd60d8f4d3 100644
+--- a/src/freedreno/vulkan/tu_cs.h
++++ b/src/freedreno/vulkan/tu_cs.h
+@@ -462,6 +462,13 @@ tu_cs_get_space(const struct tu_cs *cs)
+    return cs->end - cs->cur;
+ }
+ 
++/* Let the sub-stream use the rest of a fixed-size command stream. */
++static inline VkResult
++tu_cs_begin_sub_stream_remaining(struct tu_cs *cs, struct tu_cs *sub_cs)
++{
++   return tu_cs_begin_sub_stream(cs, tu_cs_get_space(cs), sub_cs);
++}
++
+ static inline void
+ tu_cs_reserve(struct tu_cs *cs, uint32_t reserved_size)
+ {
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 059c0c8e27c9..16fed2018530 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -76,10 +76,6 @@ static constexpr unsigned tu_preload_max_descriptors[TU_PRELOAD_TYPE_COUNT] = {
+ };
+ 
+ static constexpr unsigned TU_MAX_PRELOAD_PACKETS_PER_STAGE = 16;
+-static constexpr unsigned TU_LOAD_STATE_PACKET_DWORDS = 4;
+-/* A graphics pipeline has at most 5 stages. */
+-static constexpr unsigned TU6_LOAD_STATE_MAX_DWORDS =
+-   5 * TU_MAX_PRELOAD_PACKETS_PER_STAGE * TU_LOAD_STATE_PACKET_DWORDS;
+ 
+ struct tu_preload_state {
+    struct tu_cs cs;
+@@ -198,7 +194,7 @@ tu6_emit_load_state(struct tu_device *device,
+                     struct tu_pipeline_layout *layout)
+ {
+    struct tu_preload_state preload;
+-   tu_cs_begin_sub_stream(&pipeline->cs, TU6_LOAD_STATE_MAX_DWORDS, &preload.cs);
++   tu_cs_begin_sub_stream_remaining(&pipeline->cs, &preload.cs);
+    preload.descriptors_left[TU_PRELOAD_STORAGE] = tu_preload_max_descriptors[TU_PRELOAD_STORAGE];
+ 
+    VkShaderStageFlags visited_stages = 0;
+@@ -1467,8 +1463,6 @@ set_combined_state(struct tu_pipeline_builder *builder,
+    return true;
+ }
+ 
+-#define TU6_EMIT_VERTEX_INPUT_MAX_DWORDS (MAX_VERTEX_ATTRIBS * 2 + 1)
+-
+ VkResult
+ tu_pipeline_cs_begin(struct tu_device *dev,
+                      struct tu_cs *cs,
+@@ -1501,33 +1495,13 @@ tu_pipeline_cs_free(struct tu_device *dev, struct tu_cs *cs, struct tu_suballoc_
+    }
+ }
+ 
++/* All draw states share this space. The suballocator reclaims the unused tail. */
++static constexpr unsigned TU_PIPELINE_CS_MAX_DWORDS = 2048;
++
+ static VkResult
+-tu_pipeline_allocate_cs(struct tu_device *dev,
+-                        struct tu_pipeline *pipeline,
+-                        struct tu_pipeline_layout *layout,
+-                        struct tu_pipeline_builder *builder,
+-                        const struct ir3_shader_variant *compute,
+-                        struct tu_suballoc_pool_entry **entry)
++tu_pipeline_allocate_cs(struct tu_device *dev, struct tu_pipeline *pipeline, struct tu_suballoc_pool_entry **entry)
+ {
+-   uint32_t size = 1024;
+-
+-   /* graphics case: */
+-   if (builder) {
+-      if (builder->state &
+-          VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT) {
+-         size += TU6_EMIT_VERTEX_INPUT_MAX_DWORDS;
+-      }
+-
+-      if (set_combined_state(builder, pipeline,
+-                             VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
+-                             VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT)) {
+-         size += TU6_LOAD_STATE_MAX_DWORDS;
+-      }
+-   } else {
+-      size += TU6_LOAD_STATE_MAX_DWORDS;
+-   }
+-
+-   return tu_pipeline_cs_begin(dev, &pipeline->cs, &pipeline->bo, size, entry);
++   return tu_pipeline_cs_begin(dev, &pipeline->cs, &pipeline->bo, TU_PIPELINE_CS_MAX_DWORDS, entry);
+ }
+ 
+ static void
+@@ -2419,7 +2393,7 @@ tu_emit_program_state(struct tu_cs *sub_cs,
+     * consts are emitted in state groups that are shared between the binning
+     * and draw passes.
+     */
+-   tu_cs_begin_sub_stream(sub_cs, 512, &prog_cs);
++   tu_cs_begin_sub_stream_remaining(sub_cs, &prog_cs);
+    tu6_emit_program_config<CHIP>(&prog_cs, prog, shaders, variants);
+    prog->config_state = tu_cs_end_draw_state(sub_cs, &prog_cs);
+ 
+@@ -2452,7 +2426,7 @@ tu_emit_program_state(struct tu_cs *sub_cs,
+    const struct ir3_shader_variant *gs = variants[MESA_SHADER_GEOMETRY];
+    const struct ir3_shader_variant *fs = variants[MESA_SHADER_FRAGMENT];
+ 
+-   tu_cs_begin_sub_stream(sub_cs, 512, &prog_cs);
++   tu_cs_begin_sub_stream_remaining(sub_cs, &prog_cs);
+    tu6_emit_vpc<CHIP>(&prog_cs, vs, hs, ds, gs, fs);
+    prog->vpc_state = tu_cs_end_draw_state(sub_cs, &prog_cs);
+ 
+@@ -4639,7 +4613,7 @@ tu_pipeline_builder_build(struct tu_pipeline_builder *builder,
+    }
+ 
+    struct tu_suballoc_pool_entry *suballoc;
+-   result = tu_pipeline_allocate_cs(builder->device, *pipeline, &builder->layout, builder, NULL, &suballoc);
++   result = tu_pipeline_allocate_cs(builder->device, *pipeline, &suballoc);
+    if (result != VK_SUCCESS) {
+       tu_pipeline_finish(*pipeline, builder->device, builder->alloc);
+       vk_object_free(&builder->device->vk, builder->alloc, *pipeline);
+@@ -5119,20 +5093,20 @@ tu_compute_pipeline_create(VkDevice device,
+    tu_pipeline_set_linkage(&pipeline->base.program.link[MESA_SHADER_COMPUTE],
+                            &shader->const_state, v);
+ 
+-   struct tu_suballoc_pool_entry *suballoc;
+-   result = tu_pipeline_allocate_cs(dev, &pipeline->base, layout, NULL, v, &suballoc);
+-   if (result != VK_SUCCESS)
+-      goto fail;
+-
+    for (int i = 0; i < 3; i++)
+       pipeline->local_size[i] = v->local_size[i];
+ 
++   /* Compute pipelines need a command stream only for descriptor preloads. */
+    if (CHIP == A6XX) {
++      struct tu_suballoc_pool_entry *suballoc;
++      result = tu_pipeline_allocate_cs(dev, &pipeline->base, &suballoc);
++      if (result != VK_SUCCESS)
++         goto fail;
++
+       tu6_emit_load_state(dev, &pipeline->base, layout);
++      tu_pipeline_cs_end(&pipeline->base.cs, &pipeline->base.bo, suballoc);
+    }
+ 
+-   tu_pipeline_cs_end(&pipeline->base.cs, &pipeline->base.bo, suballoc);
+-
+    tu_append_executable(&pipeline->base, v, nir_initial_disasm);
+ 
+    pipeline->instrlen = v->instrlen;
+-- 
+GitLab
+
+
+From b66a2e80ed511a2bb7a2193ac86e02cb4ebf254f Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Tue, 15 Dec 2026 17:39:42 +0100
+Subject: [PATCH 4/7] tu: Reserve more space for binning VPC state with
+ streamout
+
+The binning draw state includes the streamout program. We reserved
+a fixed amount of extra space whenever streamout was enabled, but
+each stream needs its own output mappings. With several streams,
+the mappings alone can exceed the old VPC reservation.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_pipeline.h | 3 +++
+ src/freedreno/vulkan/tu_shader.cc  | 2 +-
+ 2 files changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/vulkan/tu_pipeline.h b/src/freedreno/vulkan/tu_pipeline.h
+index 03fc4bf8293c..76c38767511e 100644
+--- a/src/freedreno/vulkan/tu_pipeline.h
++++ b/src/freedreno/vulkan/tu_pipeline.h
+@@ -332,6 +332,9 @@ template <chip CHIP>
+ void
+ tu6_emit_shared_consts_enable(struct tu_crb &crb, bool shared_consts_enable);
+ 
++/* Each active stream needs its own set of output mappings. */
++static constexpr unsigned TU6_EMIT_VPC_MAX_DWORDS = 1024;
++
+ template <chip CHIP>
+ void
+ tu6_emit_vpc(struct tu_cs *cs,
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index c67405176598..6281c20a647c 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3237,7 +3237,7 @@ tu_upload_shader(struct tu_device *dev,
+       size += TU6_EMIT_VFD_DEST_MAX_DWORDS;
+ 
+    const unsigned xs_size = 128;
+-   const unsigned vpc_size = 64 + (v->stream_output.num_outputs != 0 ? 256 : 0);
++   const unsigned vpc_size = TU6_EMIT_VPC_MAX_DWORDS;
+ 
+    for (auto& variant : {v, binning, safe_const, safe_const_binning}) {
+       if (variant) {
+-- 
+GitLab
+
+
+From 714bb970584629eff8872d0f248dd3bf13e8d475 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Tue, 15 Dec 2026 14:37:45 +0100
+Subject: [PATCH 5/7] tu: Simplify the draw state size estimate for shader
+ variants
+
+The old estimate included data we emit elsewhere. Now that we return
+unused space, we can reserve 256 dwords for the draw state and count
+immediate data separately. Binning VPC state already has its own
+reservation.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_shader.cc | 49 ++++++++-----------------------
+ 1 file changed, 12 insertions(+), 37 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 6281c20a647c..33a827883ded 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -2125,26 +2125,13 @@ tu_xs_get_immediates_packet_size_dwords(const struct ir3_shader_variant *xs)
+    return MAX2(size, 0) * 4;
+ }
+ 
+-/* We allocate fixed-length substreams for shader state, however some
+- * parts of the state may have unbound length. Their additional space
+- * requirements should be calculated here.
+- */
++/* Upper bound for the draw state, excluding immediate data. */
++static constexpr unsigned TU_SHADER_STATE_MAX_DWORDS = 256;
++
+ static uint32_t
+-tu_xs_get_additional_cs_size_dwords(const struct ir3_shader_variant *xs)
++tu_xs_state_size_dwords(const struct ir3_shader_variant *xs)
+ {
+-   const struct ir3_const_state *const_state = ir3_const_state(xs);
+-
+-   uint32_t size = tu_xs_get_immediates_packet_size_dwords(xs);
+-
+-   /* Variable number of UBO upload ranges. */
+-   size += 4 * const_state->ubo_state.num_enabled;
+-
+-   /* Variable number of dwords for the primitive map */
+-   size += xs->input_size;
+-
+-   size += xs->constant_data_size / 4;
+-
+-   return size;
++   return TU_SHADER_STATE_MAX_DWORDS + tu_xs_get_immediates_packet_size_dwords(xs);
+ }
+ 
+ template <chip CHIP>
+@@ -2529,8 +2516,6 @@ tu6_emit_cs_config(struct tu_cs *cs,
+    }
+ }
+ 
+-#define TU6_EMIT_VFD_DEST_MAX_DWORDS (MAX_VERTEX_ATTRIBS + 2)
+-
+ template <chip CHIP>
+ static void
+ tu6_emit_vfd_dest(struct tu_cs *cs,
+@@ -3233,20 +3218,14 @@ tu_upload_shader(struct tu_device *dev,
+    }
+ 
+    uint32_t size = 0;
+-   if (v->type == MESA_SHADER_VERTEX)
+-      size += TU6_EMIT_VFD_DEST_MAX_DWORDS;
+-
+-   const unsigned xs_size = 128;
+    const unsigned vpc_size = TU6_EMIT_VPC_MAX_DWORDS;
+ 
+    for (auto& variant : {v, binning, safe_const, safe_const_binning}) {
+-      if (variant) {
+-         size += xs_size + tu_xs_get_additional_cs_size_dwords(variant);
+-         size += variant->info.size / 4;
+-      }
++      if (variant)
++         size += variant->info.size / 4 + tu_xs_state_size_dwords(variant);
+    }
+ 
+-   /* We emit an empty VPC including streamout state in the binning draw state */
++   /* Binning still needs VPC state for streamout. */
+    if (binning || v->type == MESA_SHADER_GEOMETRY) {
+       size += vpc_size;
+       if (safe_const)
+@@ -3302,8 +3281,7 @@ tu_upload_shader(struct tu_device *dev,
+    uint64_t safe_const_binning_iova = tu_upload_variant(&shader->cs, safe_const_binning);
+ 
+    struct tu_cs sub_cs;
+-   tu_cs_begin_sub_stream(&shader->cs, xs_size +
+-                          tu_xs_get_additional_cs_size_dwords(v), &sub_cs);
++   tu_cs_begin_sub_stream(&shader->cs, tu_xs_state_size_dwords(v), &sub_cs);
+    /* For SW multiview (no HW multiview), pass view_mask=0 to avoid enabling
+     * the HW stereo rendering registers (PC/VFD_STEREO_RENDERING_CNTL).
+     */
+@@ -3317,8 +3295,7 @@ tu_upload_shader(struct tu_device *dev,
+    shader->state = tu_cs_end_draw_state(&shader->cs, &sub_cs);
+ 
+    if (safe_const) {
+-      tu_cs_begin_sub_stream(&shader->cs, xs_size +
+-                             tu_xs_get_additional_cs_size_dwords(safe_const), &sub_cs);
++      tu_cs_begin_sub_stream(&shader->cs, tu_xs_state_size_dwords(safe_const), &sub_cs);
+       TU_CALLX(dev, tu6_emit_variant)(
+          &sub_cs, v->type, safe_const, &pvtmem_config, hw_view_mask,
+          safe_const_iova);
+@@ -3326,8 +3303,7 @@ tu_upload_shader(struct tu_device *dev,
+    }
+ 
+    if (binning) {
+-      tu_cs_begin_sub_stream(&shader->cs, xs_size + vpc_size +
+-                             tu_xs_get_additional_cs_size_dwords(binning), &sub_cs);
++      tu_cs_begin_sub_stream(&shader->cs, tu_xs_state_size_dwords(binning) + vpc_size, &sub_cs);
+       TU_CALLX(dev, tu6_emit_variant)(
+          &sub_cs, v->type, binning, &pvtmem_config, hw_view_mask,
+          binning_iova);
+@@ -3337,8 +3313,7 @@ tu_upload_shader(struct tu_device *dev,
+    }
+ 
+    if (safe_const_binning) {
+-      tu_cs_begin_sub_stream(&shader->cs, xs_size + vpc_size +
+-         tu_xs_get_additional_cs_size_dwords(safe_const_binning), &sub_cs);
++      tu_cs_begin_sub_stream(&shader->cs, tu_xs_state_size_dwords(safe_const_binning) + vpc_size, &sub_cs);
+       TU_CALLX(dev, tu6_emit_variant)(
+          &sub_cs, v->type, safe_const_binning, &pvtmem_config, hw_view_mask,
+          safe_const_binning_iova);
+-- 
+GitLab
+
+
+From 83a7ff641334245f43678c52a8644325e934f5b0 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Tue, 15 Dec 2026 15:16:48 +0100
+Subject: [PATCH 6/7] tu: Use 256 KB BOs for pipeline and shader suballocations
+
+When a reservation does not fit in the current BO, we start a new BO
+and leave the remaining space unused. With 128 KB BOs, this wasted
+3 MB out of 35 MB in Dying Light 2 and 8.5 MB out of 105 MB in
+World War Z, similar for other game captures tested.
+
+Doubling the BO size roughly halves both the wasted space and the BO
+count. Larger BOs would save more space in these games, but each
+active suballocator can keep a partially filled BO. That costs more
+memory in small applications. 256 KB seems like a good compromise.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_device.cc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index c0bbaae447c3..4b4d59003249 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -3112,7 +3112,7 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+    if (device->vk.enabled_features.customBorderColors)
+       global_size += TU_BORDER_COLOR_COUNT * sizeof(struct bcolor_entry);
+ 
+-   tu_suballoc_pool_init(&device->pipeline_suballoc, device, 128 * 1024,
++   tu_suballoc_pool_init(&device->pipeline_suballoc, device, 256 * 1024,
+                          static_cast<enum tu_bo_alloc_flags>(TU_BO_ALLOC_GPU_READ_ONLY | TU_BO_ALLOC_ALLOW_DUMP |
+                                                              TU_BO_ALLOC_INTERNAL_RESOURCE),
+                          "pipeline_suballoc");
+-- 
+GitLab
+
+
+From b7f3f23c3450fff3c8efe6176d6624bfd6796175 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Thu, 17 Dec 2026 16:28:09 +0100
+Subject: [PATCH 7/7] tu: Copy shader binaries outside the suballocator lock
+
+Copying large binaries can keep other threads waiting for the same
+suballocator. Draw state only needs the GPU addresses, so reserve
+space for each binary before emitting commands. Once we release the
+lock, the shader still owns that space and can fill it safely.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_shader.cc | 66 +++++++++++++++++--------------
+ 1 file changed, 36 insertions(+), 30 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 33a827883ded..60727b451cc2 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3182,26 +3182,6 @@ tu_setup_pvtmem(struct tu_device *dev,
+    return VK_SUCCESS;
+ }
+ 
+-static uint64_t
+-tu_upload_variant(struct tu_cs *cs,
+-                  const struct ir3_shader_variant *variant)
+-{
+-   struct tu_cs_memory memory;
+-
+-   if (!variant)
+-      return 0;
+-
+-   /* this expects to get enough alignment because shaders are allocated first
+-    * and total size is always aligned correctly
+-    * note: an assert in tu6_emit_xs_config validates the alignment
+-    */
+-   if (tu_cs_alloc(cs, variant->info.size / 4, 1, &memory) != VK_SUCCESS)
+-      return 0;
+-
+-   memcpy(memory.map, variant->bin, variant->info.size);
+-   return memory.iova;
+-}
+-
+ static VkResult
+ tu_upload_shader(struct tu_device *dev,
+                  struct tu_shader *shader)
+@@ -3220,7 +3200,18 @@ tu_upload_shader(struct tu_device *dev,
+    uint32_t size = 0;
+    const unsigned vpc_size = TU6_EMIT_VPC_MAX_DWORDS;
+ 
+-   for (auto& variant : {v, binning, safe_const, safe_const_binning}) {
++   struct variant_binary {
++      const ir3_shader_variant *variant;
++      tu_cs_memory memory;
++   };
++   variant_binary draw = {v};
++   variant_binary binning_binary = {binning};
++   variant_binary safe = {safe_const};
++   variant_binary safe_binning = {safe_const_binning};
++   variant_binary *const binaries[] = {&draw, &binning_binary, &safe, &safe_binning};
++
++   for (const variant_binary *binary : binaries) {
++      const ir3_shader_variant *variant = binary->variant;
+       if (variant)
+          size += variant->info.size / 4 + tu_xs_state_size_dwords(variant);
+    }
+@@ -3267,6 +3258,21 @@ tu_upload_shader(struct tu_device *dev,
+ 
+    struct tu_suballoc_pool_entry *suballoc;
+    result = tu_pipeline_cs_begin(dev, &shader->cs, &shader->bo, size, &suballoc);
++   if (result == VK_SUCCESS) {
++      /* Draw state needs the GPU addresses before we can release the lock. */
++      for (variant_binary *binary : binaries) {
++         if (!binary->variant)
++            continue;
++
++         result = tu_cs_alloc(&shader->cs, binary->variant->info.size / 4, 1, &binary->memory);
++         if (result != VK_SUCCESS) {
++            tu_pipeline_cs_end(&shader->cs, &shader->bo, suballoc);
++            tu_pipeline_cs_free(dev, &shader->cs, &shader->bo);
++            break;
++         }
++      }
++   }
++
+    if (result != VK_SUCCESS) {
+       if (shader->pvtmem_bo) {
+          tu_bo_finish(dev, shader->pvtmem_bo);
+@@ -3275,11 +3281,6 @@ tu_upload_shader(struct tu_device *dev,
+       return result;
+    }
+ 
+-   uint64_t iova = tu_upload_variant(&shader->cs, v);
+-   uint64_t binning_iova = tu_upload_variant(&shader->cs, binning);
+-   uint64_t safe_const_iova = tu_upload_variant(&shader->cs, safe_const);
+-   uint64_t safe_const_binning_iova = tu_upload_variant(&shader->cs, safe_const_binning);
+-
+    struct tu_cs sub_cs;
+    tu_cs_begin_sub_stream(&shader->cs, tu_xs_state_size_dwords(v), &sub_cs);
+    /* For SW multiview (no HW multiview), pass view_mask=0 to avoid enabling
+@@ -3291,14 +3292,14 @@ tu_upload_shader(struct tu_device *dev,
+ 
+    TU_CALLX(dev, tu6_emit_variant)(
+       &sub_cs, shader->variant->type, shader->variant, &pvtmem_config,
+-      hw_view_mask, iova);
++      hw_view_mask, draw.memory.iova);
+    shader->state = tu_cs_end_draw_state(&shader->cs, &sub_cs);
+ 
+    if (safe_const) {
+       tu_cs_begin_sub_stream(&shader->cs, tu_xs_state_size_dwords(safe_const), &sub_cs);
+       TU_CALLX(dev, tu6_emit_variant)(
+          &sub_cs, v->type, safe_const, &pvtmem_config, hw_view_mask,
+-         safe_const_iova);
++         safe.memory.iova);
+       shader->safe_const_state = tu_cs_end_draw_state(&shader->cs, &sub_cs);
+    }
+ 
+@@ -3306,7 +3307,7 @@ tu_upload_shader(struct tu_device *dev,
+       tu_cs_begin_sub_stream(&shader->cs, tu_xs_state_size_dwords(binning) + vpc_size, &sub_cs);
+       TU_CALLX(dev, tu6_emit_variant)(
+          &sub_cs, v->type, binning, &pvtmem_config, hw_view_mask,
+-         binning_iova);
++         binning_binary.memory.iova);
+       /* emit an empty VPC */
+       TU_CALLX(dev, tu6_emit_vpc)(&sub_cs, binning, NULL, NULL, NULL, NULL);
+       shader->binning_state = tu_cs_end_draw_state(&shader->cs, &sub_cs);
+@@ -3316,7 +3317,7 @@ tu_upload_shader(struct tu_device *dev,
+       tu_cs_begin_sub_stream(&shader->cs, tu_xs_state_size_dwords(safe_const_binning) + vpc_size, &sub_cs);
+       TU_CALLX(dev, tu6_emit_variant)(
+          &sub_cs, v->type, safe_const_binning, &pvtmem_config, hw_view_mask,
+-         safe_const_binning_iova);
++         safe_binning.memory.iova);
+       /* emit an empty VPC */
+       TU_CALLX(dev, tu6_emit_vpc)(&sub_cs, safe_const_binning, NULL, NULL, NULL, NULL);
+       shader->safe_const_binning_state = tu_cs_end_draw_state(&shader->cs, &sub_cs);
+@@ -3342,6 +3343,11 @@ tu_upload_shader(struct tu_device *dev,
+ 
+    tu_pipeline_cs_end(&shader->cs, &shader->bo, suballoc);
+ 
++   for (const variant_binary *binary : binaries) {
++      if (binary->variant)
++         memcpy(binary->memory.map, binary->variant->bin, binary->variant->info.size);
++   }
++
+    return VK_SUCCESS;
+ }
+ 
+-- 
+GitLab
+
