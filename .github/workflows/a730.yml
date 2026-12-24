@@ -70,10 +70,10 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --recipe "$(git rev-parse HEAD)"
           # The artifact GitHub serves is itself a zip: upload the files, not the zip, so the download installs as is.
           mkdir package
-          unzip -q "dist/DD-Turnip-A730-v$VERSION${{ matrix.suffix }}.zip" -d package
+          unzip -q "dist/Turnip-A730-v$VERSION${{ matrix.suffix }}.zip" -d package
       - uses: actions/upload-artifact@v7
         with:
-          name: DD-Turnip-A730-v${{ env.VERSION }}${{ matrix.suffix }}
+          name: Turnip-A730-v${{ env.VERSION }}${{ matrix.suffix }}
           path: package/
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
@@ -117,7 +117,7 @@ jobs:
         if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: DD-Turnip-A730-v${{ env.VERSION }}
+          TAG: Turnip-A730-v${{ env.VERSION }}
         run: |
           gh release create "$TAG" dist/*.zip dist/*.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "DD-Turnip A730 v$VERSION" --notes-file notes.md --prerelease --latest=false
+            --title "Turnip A730 v$VERSION" --notes-file notes.md --prerelease --latest=false
