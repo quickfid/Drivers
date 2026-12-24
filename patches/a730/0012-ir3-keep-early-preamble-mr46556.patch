@@ -153,9 +153,10 @@ index 2b74b03daf5172519eb73c6540813b416f4faf5e..1c680cb6b1340c55d00dd93fd07f6e5f
  /* Prefetch descriptors in the preamble. This is an optimization introduced on
   * a7xx, mainly useful when the preamble is an early preamble, and replaces the
   * use of CP_LOAD_STATE on a6xx to prefetch descriptors in HLSQ.
-@@ -735,6 +830,14 @@ ir3_nir_opt_prefetch_descriptors(nir_shader *nir, struct ir3_shader_variant *v)
-    bool progress = false;
-    struct prefetch_state state = {};
+@@ -762,7 +857,15 @@ ir3_nir_opt_prefetch_descriptors(nir_shader *nir, struct ir3_shader_variant *v)
+    struct prefetch_state state = {
+       .max_prefetches = max_prefetches,
+    };
  
 +   /* See below: on GPUs with early preamble, don't let a prefetch be the
 +    * reason the preamble can't be early.
