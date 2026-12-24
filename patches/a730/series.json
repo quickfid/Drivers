@@ -302,66 +302,6 @@
     "kind": "render"
   },
   {
-    "file": "a730/0032-tu-lrz-preserve-LRZ-on-sparse-MRTs-and-disable-write.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Keep LRZ on sparse color attachments and stop LRZ writes when a subpass drops the depth attachment (Mesa MR 47371 and 47417, via Turnip Duo)",
-    "ru": "LRZ сохраняется при неполном наборе цветовых буферов и отключается при смене буфера глубины",
-    "added_after": "1.0.4",
-    "kind": "render"
-  },
-  {
-    "file": "a730/0033-tu-skip-the-end-of-pass-flush-in-sysmem-without-reso.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Skip the flush at the end of a sysmem pass that resolves nothing (Mesa MR 43714, via Turnip Duo)",
-    "ru": "Нет лишнего сброса кэша в конце sysmem-прохода без resolve",
-    "added_after": "1.0.4",
-    "kind": "perf"
-  },
-  {
-    "file": "a730/0034-tu-honor-persistent-attachment-feedback-in-every-ren.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Do not use GMEM in a pass where the feedback loop state of an earlier pass still applies (Turnip Duo)",
-    "ru": "Проход, который читает то, что рисует, не идёт через GMEM, даже если это состояние осталось от прошлого прохода",
-    "added_after": "1.0.4",
-    "kind": "render"
-  },
-  {
-    "file": "a730/0035-tu-clean-the-caches-after-a-render-pass-split-over-c.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Clean the color and depth caches after a render pass split over command buffers (Turnip Duo)",
-    "ru": "Очистка кэшей цвета и глубины после прохода, разделённого между командными буферами",
-    "added_after": "1.0.4",
-    "kind": "render"
-  },
-  {
-    "file": "a730/0036-tu-add-up-occlusion-queries-at-the-end-of-the-render.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Add up occlusion queries once at the end of the render pass instead of stalling the CP after each one (Turnip Duo)",
-    "ru": "Результаты occlusion query складываются один раз в конце прохода, а не с ожиданием GPU после каждого запроса",
-    "added_after": "1.0.4",
-    "kind": "perf"
-  },
-  {
-    "file": "a730/0037-tu-restore-three-RB-registers-after-preemption.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Restore RB_CLEAR_TARGET, RB_BUFFER_CNTL and RB_CCU_CACHE_CNTL after the GPU was preempted (found by Brian Degenhardt, via Turnip Duo)",
-    "ru": "Три регистра вывода восстанавливаются, если Android прервал игру ради отрисовки своего интерфейса",
-    "added_after": "1.0.4",
-    "kind": "stable"
-  },
-  {
     "file": "a730/0038-tu-freedreno-Move-CS-workgroup-tile-height-to-an-ir3.patch",
     "targets": [
       "a730"
