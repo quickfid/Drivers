@@ -82,5 +82,55 @@
     "ru": "Кэширование чтения /proc/meminfo (MemAvailable) раз в 100 мс — меньше системных вызовов CPU",
     "added_after": "1.0.9",
     "kind": "perf"
+  },
+  {
+    "file": "scripts/kgsl_pwr_constraint.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Enable KGSL_CONTEXT_PWR_CONSTRAINT on Turnip queue contexts (with fallback) so Peanuts Native GPU clock floor applies natively on gen7 hwsched",
+    "ru": "Нативная поддержка KGSL_CONTEXT_PWR_CONSTRAINT на контексте очереди Turnip для плавного управления частотой GPU из Peanuts Native",
+    "added_after": "1.0.10",
+    "kind": "perf"
+  },
+  {
+    "file": "scripts/autotune_bandwidth.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "GMEM autotuner bandwidth multiplier 11 -> 10 to keep borderline render passes in fast low-power GMEM instead of DDR sysmem",
+    "ru": "Автотюнер GMEM: множитель 11 → 10, чтобы пограничные проходы реже срывались в прожорливый sysmem (меньше скачков нагрева и фреймтайма)",
+    "added_after": "1.0.10",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0002-tu-share-shader-constant-state-across-pipelines.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Share shader constant state across pipelines, shrinking tu_graphics_pipeline 4.2x (11520 -> 2728 B) for faster pipeline creation and lower CPU cache pressure (Mesa MR 47740, not merged upstream)",
+    "ru": "Общее состояние констант шейдеров между пайплайнами: размер tu_graphics_pipeline снижен в 4.2 раза (11.5 → 2.7 КБ), быстрее создание пайплайнов и меньше микрофризов CPU",
+    "added_after": "1.0.10",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0003-tu-order-cached-non-coherent-memory-type.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Order cached non-coherent memory type before cached-coherent per Vulkan spec (Mesa MR 47732, not merged upstream)",
+    "ru": "Исправлен порядок типов кэшированной памяти Vulkan (патч Qualcomm) для оптимального выбора памяти буферов",
+    "added_after": "1.0.10",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0004-tu-avoid-4gib-rollover-for-iova-allocations.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Avoid 4 GiB IOVA rollover on KGSL after preemption and in CP_DRAW_INDIRECT_MULTI (Mesa MR 47741, not merged upstream)",
+    "ru": "Защита от 32-битного переполнения адресов (4 GiB rollover) на KGSL после preemption и в indirect draw",
+    "added_after": "1.0.10",
+    "kind": "stable"
   }
 ]
