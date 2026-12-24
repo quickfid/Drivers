@@ -1,0 +1,65 @@
+From fa669c0bfdf649f334b3b7b66db6207b865075f7 Mon Sep 17 00:00:00 2001
+From: Sangeetha Pokala <psangeet@qti.qualcomm.com>
+Date: Tue, 22 Dec 2026 16:53:05 +0530
+Subject: [PATCH] tu: order cached non-coherent memory type before
+ cached-coherent
+
+The Vulkan spec for VkPhysicalDeviceMemoryProperties requires that, for
+any pair of memory types X and Y, X is placed at a lower index than Y
+if the property flags of X are a strict subset of those of Y.
+
+Turnip exposed the cached-coherent type (DL|HV|HC|HCa) before the
+cached non-coherent type (DL|HV|HCa), although the latter's flags are a
+strict subset of the former's. Swap them.
+
+Assisted-by: LLM
+Signed-off-by: Sangeetha Pokala <psangeet@qti.qualcomm.com>
+---
+ src/freedreno/vulkan/tu_device.cc | 20 ++++++++++++--------
+ 1 file changed, 12 insertions(+), 8 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index d735338ca9b6..908161853c36 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -1805,25 +1805,29 @@ tu_physical_device_init(struct tu_physical_device *device,
+       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+       VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+ 
+-   if (device->has_cached_coherent_memory) {
++   /* The Vulkan spec requires a memory type whose property flags are a
++    * strict subset of another's to come first, so the cached non-coherent
++    * type (DL|HV|HCa) must precede the cached-coherent one (DL|HV|HC|HCa).
++    */
++   if (device->has_cached_non_coherent_memory) {
+       device->memory.types[device->memory.type_count] =
+          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
+          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+-         VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+          VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+-
+-      if (instance->drirc.misc.override_uncached_as_cache_coherent) {
+-          /* Retain this memory type index to override later. */
+-          device->preferred_uncached_as_cached_index = device->memory.type_count;
+-      }
+       device->memory.type_count++;
+    }
+ 
+-   if (device->has_cached_non_coherent_memory) {
++   if (device->has_cached_coherent_memory) {
+       device->memory.types[device->memory.type_count] =
+          VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
+          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++         VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+          VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
++
++      if (instance->drirc.misc.override_uncached_as_cache_coherent) {
++          /* Retain this memory type index to override later. */
++          device->preferred_uncached_as_cached_index = device->memory.type_count;
++      }
+       device->memory.type_count++;
+    }
+ 
+-- 
+GitLab
+
