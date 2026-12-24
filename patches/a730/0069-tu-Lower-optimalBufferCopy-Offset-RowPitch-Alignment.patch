@@ -1,0 +1,33 @@
+From f657bc3863a713c6c17d2945700cee60e7bc5a27 Mon Sep 17 00:00:00 2001
+From: Valentine Burley <valentine.burley@collabora.com>
+Date: Thu, 3 Dec 2026 16:16:27 +0100
+Subject: [PATCH] tu: Lower optimalBufferCopy{Offset,RowPitch}Alignment
+
+The Android Vulkan profile requires these to be at most 64.
+
+This also matches the blob driver.
+
+Signed-off-by: Valentine Burley <valentine.burley@collabora.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/47049>
+---
+ src/freedreno/vulkan/tu_device.cc | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index c634279556d1..7cbcb8806f10 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -1325,8 +1325,8 @@ tu_get_properties(struct tu_physical_device *pdevice,
+       pdevice->info->props.line_width_max == 1.0 ? 0.0 : 0.5;
+    props->strictLines = !pdevice->info->props.is_a702;
+    props->standardSampleLocations = true;
+-   props->optimalBufferCopyOffsetAlignment = 128;
+-   props->optimalBufferCopyRowPitchAlignment = 128;
++   props->optimalBufferCopyOffsetAlignment = 64;
++   props->optimalBufferCopyRowPitchAlignment = 64;
+    props->nonCoherentAtomSize = 64;
+ 
+    props->apiVersion =
+-- 
+GitLab
+
