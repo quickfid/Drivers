@@ -204,5 +204,55 @@
     "ru": "Сжатое (сериализованное) хранение NIR пайплайн-библиотек в ОЗУ: меньше расход памяти и промахов кэша CPU",
     "added_after": "1.0.17",
     "kind": "perf"
+  },
+  {
+    "file": "a730/0008-ir3-sched-ignore-false-deps-mr47680.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3/sched: ignore false-deps in sync checks and stop deferring sy consumers at the 8-producer limit to cut register pressure and spilling (Mesa MR 47680, not merged upstream)",
+    "ru": "Планировщик ir3 (MR !47680): игнорирование ложных зависимостей при синхронизации и снятие лишней отсрочки sy-потребителей — меньше расход регистров и spilling",
+    "added_after": "1.0.19",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0009-ir3-balance-ssbo-loads-mr47716.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3: route uniform read-only SSBO vector loads through ldib (UCHE) instead of saturating TP with isam (Mesa MR 47716, not merged upstream)",
+    "ru": "Оптимизация SSBO (MR !47716): uniform read-only SSBO-чтения идут через более быстрый ldib (кэш UCHE) вместо перегрузки текстурного блока TP (как в закрытом драйвере Qualcomm)",
+    "added_after": "1.0.19",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0010-ir3-faster-def-live-after-mr47185.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3: speed up ir3_def_live_after() via binary search on sorted uses for faster shader compilation (Mesa MR 47185, not merged upstream)",
+    "ru": "Ускорение компиляции шейдеров (MR !47185): бинарный поиск в ir3_def_live_after() вместо линейного обхода блоков",
+    "added_after": "1.0.19",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0011-ir3-spill-pack-next-use-mr47665.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3/spill: pack next-use distances to reduce compiler memory footprint during register spilling (Mesa MR 47665, not merged upstream)",
+    "ru": "Компактное хранение next-use дистанций в спиллере ir3 (MR !47665): меньше расход ОЗУ при компиляции тяжёлых шейдеров",
+    "added_after": "1.0.19",
+    "kind": "perf"
+  },
+  {
+    "file": "scripts/ir3_wave128_preamble.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3/preamble: wave128 early-preamble cost scaling (1.5x) for A7xx fragment and compute shaders to hoist more uniform math out of per-pixel/per-thread loops",
+    "ru": "Wave128 Early-Preamble Hoisting: учёт wave128 во фрагментных и compute-шейдерах A730 — больше uniform-математики выносится в аппаратный early_preamble (1 раз на объект вместо каждого пикселя, 100% FP32)",
+    "added_after": "1.0.19",
+    "kind": "perf"
   }
 ]
