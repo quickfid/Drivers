@@ -546,32 +546,12 @@
     "kind": "render"
   },
   {
-    "file": "tu/0003-tu-release-oversized-cs-bos-on-reset.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Release oversized command stream BOs on reset instead of keeping bloated buffers in RAM (ARMSX2 Turnip by Brian Degenhardt)",
-    "ru": "Раздутые буферы команд (CS BO) освобождаются при сбросе, меньше лишнего расхода ОЗУ",
-    "added_after": "1.0.7",
-    "kind": "perf"
-  },
-  {
     "file": "tu/0010-tu-early-z-for-safe-depth-direction-without-lrz.patch",
     "targets": [
       "a730"
     ],
     "summary": "Keep Early-Z enabled for safe depth directions when LRZ is disabled, cutting fragment overdraw and GPU power (ARMSX2 Turnip by Brian Degenhardt)",
     "ru": "Early-Z остаётся включённым при безопасном тесте глубины без LRZ: меньше лишних фрагментных шейдеров и ниже нагрев GPU",
-    "added_after": "1.0.7",
-    "kind": "perf"
-  },
-  {
-    "file": "tu/0011-tu-cache-memavailable-budget.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Cache /proc/meminfo MemAvailable reads for 100 ms to avoid repeated CPU syscalls on memory budget queries (ARMSX2 Turnip by Brian Degenhardt)",
-    "ru": "Кэширование чтения /proc/meminfo (MemAvailable) раз в 100 мс: меньше системных вызовов CPU",
     "added_after": "1.0.7",
     "kind": "perf"
   },
@@ -596,36 +576,6 @@
     "kind": "perf"
   },
   {
-    "file": "a730/0066-ir3-implement-umul_32x16.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Implement umul_32x16 in ir3 for tighter integer multiply-add lowering (Mesa d30ddc5d29)",
-    "ru": "Шейдеры ir3: поддержка umul_32x16 для более компактного целочисленного умножения",
-    "added_after": "1.0.7",
-    "kind": "perf"
-  },
-  {
-    "file": "a730/0067-ir3-fuse-8-16bit-imad.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Fuse 8-bit and 16-bit integer multiply-add into hardware imad instructions (Mesa dbb6d6d963)",
-    "ru": "Шейдеры ir3: склейка 8/16-битных умножений со сложением в аппаратные инструкции imad",
-    "added_after": "1.0.7",
-    "kind": "perf"
-  },
-  {
-    "file": "a730/0068-ir3-disable-imul-umul_16x16.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Disable redundant imul to umul_16x16 lowering in favor of umad24 (Mesa 4381ad6ffc)",
-    "ru": "Шейдеры ir3: отключено лишнее понижение imul в umul_16x16 в пользу umad24",
-    "added_after": "1.0.7",
-    "kind": "perf"
-  },
-  {
     "file": "a730/0069-tu-Lower-optimalBufferCopy-Offset-RowPitch-Alignment.patch",
     "targets": [
       "a730"
@@ -634,16 +584,6 @@
     "ru": "Выравнивание копирования буферов снижено до 64 байт, как в Android Vulkan profile и драйвере Qualcomm",
     "added_after": "1.0.7",
     "kind": "perf"
-  },
-  {
-    "file": "a730/0070-ir3-sched-order-kills-after-bary.f-s-with-DAG-edges.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Order shader kills after bary.f instructions with DAG edges, fixing scheduler crashes (Mesa c0eb605afd)",
-    "ru": "Планировщик шейдеров ir3: правильный порядок kill после bary.f, исправлены падения при компиляции",
-    "added_after": "1.0.7",
-    "kind": "stable"
   },
   {
     "file": "a730/0071-ir3-make-sure-ir3_context_error-is-actually-NORETURN.patch",
