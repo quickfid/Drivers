@@ -10,7 +10,7 @@ lto=()
 # Mesa refuses LTO because it hides bugs, so packages built with it need one without it next to them.
 if [[ "${LTO:-0}" == 1 ]]; then
   variant="$target-lto"
-  lto=(-Db_lto=true -Dallow-broken-lto=true)
+  lto=(-Db_lto=true -Db_lto_mode=thin -Dallow-broken-lto=true)
 fi
 work="$root/work/$variant"
 out="$root/out/$variant"
