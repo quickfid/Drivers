@@ -90,9 +90,9 @@
     "targets": [
       "a730"
     ],
-    "summary": "GMEM autotuner: 15% GMEM/SYSMEM switching hysteresis, bandwidth 11 -> 10, and small-RP threshold 5 -> 3 draws",
-    "ru": "Автотюнер GMEM: 15% гистерезис переключения GMEM/SYSMEM (убирает дребезг между кадрами), множитель 11 → 10 и порог малых проходов 5 → 3 draw calls",
-    "added_after": "1.0.12",
+    "summary": "GMEM autotuner: 15% GMEM/SYSMEM hysteresis, bandwidth 11 -> 10, small-RP threshold 5 -> 3, and 1-in-8 steady-state sampling throttle (~87% fewer ZPASS_DONE & suballoc locks)",
+    "ru": "Автотюнер GMEM: 15% гистерезис GMEM/SYSMEM, множитель 11 → 10, порог малых проходов 5 → 3 и прореживание замеров 1 из 8 кадров после прогрева (-87% лишних ZPASS_DONE и блокировок)",
+    "added_after": "1.0.15",
     "kind": "perf"
   },
   {
