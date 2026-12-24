@@ -90,9 +90,9 @@
     "targets": [
       "a730"
     ],
-    "summary": "GMEM autotuner: 15% GMEM/SYSMEM hysteresis, bandwidth 11 -> 10, small-RP threshold 5 -> 3, and 1-in-8 steady-state sampling throttle (~87% fewer ZPASS_DONE & suballoc locks)",
-    "ru": "Автотюнер GMEM: 15% гистерезис GMEM/SYSMEM, множитель 11 → 10, порог малых проходов 5 → 3 и прореживание замеров 1 из 8 кадров после прогрева (-87% лишних ZPASS_DONE и блокировок)",
-    "added_after": "1.0.15",
+    "summary": "Energy-Aware Autotuner (TEST): measures 2 GMEM + 2 SYSMEM frames on real Adreno 730 GPU timer, prefers GMEM within +8% time to cut DDR wattage, then locks permanently with 0 sampling overhead",
+    "ru": "ТЕСТ: Energy-Aware автотюнер — замеряет каждый проход по реальному таймеру GPU (2 GMEM + 2 SYSMEM), выбирает энергоэффективный GMEM при разнице до 8% и фиксирует режим навсегда (0 лишних замеров)",
+    "added_after": "1.0.17",
     "kind": "perf"
   },
   {
