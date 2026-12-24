@@ -84,23 +84,23 @@
     "kind": "perf"
   },
   {
-    "file": "scripts/kgsl_pwr_constraint.py",
+    "file": "scripts/kgsl_a730_tuning.py",
     "targets": [
       "a730"
     ],
-    "summary": "Enable KGSL_CONTEXT_PWR_CONSTRAINT on Turnip queue contexts (with fallback) so Peanuts Native GPU clock floor applies natively on gen7 hwsched",
-    "ru": "Нативная поддержка KGSL_CONTEXT_PWR_CONSTRAINT на контексте очереди Turnip для плавного управления частотой GPU из Peanuts Native",
-    "added_after": "1.0.10",
+    "summary": "Zero-alloc TLS submit cache + KGSL high game priority (5) + VK context type + KGSL_CONTEXT/CMDBATCH_PWR_CONSTRAINT",
+    "ru": "Zero-alloc кэш для vkQueueSubmit (0 malloc/free на сабмит), повышенный приоритет очереди KGSL (5) и флаг KGSL_CMDBATCH_PWR_CONSTRAINT",
+    "added_after": "1.0.12",
     "kind": "perf"
   },
   {
-    "file": "scripts/autotune_bandwidth.py",
+    "file": "scripts/autotune_hysteresis.py",
     "targets": [
       "a730"
     ],
-    "summary": "GMEM autotuner bandwidth multiplier 11 -> 10 to keep borderline render passes in fast low-power GMEM instead of DDR sysmem",
-    "ru": "Автотюнер GMEM: множитель 11 → 10, чтобы пограничные проходы реже срывались в прожорливый sysmem (меньше скачков нагрева и фреймтайма)",
-    "added_after": "1.0.10",
+    "summary": "GMEM autotuner: 15% GMEM/SYSMEM switching hysteresis, bandwidth 11 -> 10, and small-RP threshold 5 -> 3 draws",
+    "ru": "Автотюнер GMEM: 15% гистерезис переключения GMEM/SYSMEM (убирает дребезг между кадрами), множитель 11 → 10 и порог малых проходов 5 → 3 draw calls",
+    "added_after": "1.0.12",
     "kind": "perf"
   },
   {
