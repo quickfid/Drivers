@@ -122,15 +122,5 @@
     "ru": "Исправлен порядок типов кэшированной памяти Vulkan (патч Qualcomm) для оптимального выбора памяти буферов",
     "added_after": "1.0.10",
     "kind": "perf"
-  },
-  {
-    "file": "a730/0004-tu-avoid-4gib-rollover-for-iova-allocations.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Avoid 4 GiB IOVA rollover on KGSL after preemption and in CP_DRAW_INDIRECT_MULTI (Mesa MR 47741, not merged upstream)",
-    "ru": "Защита от 32-битного переполнения адресов (4 GiB rollover) на KGSL после preemption и в indirect draw",
-    "added_after": "1.0.10",
-    "kind": "stable"
   }
 ]
