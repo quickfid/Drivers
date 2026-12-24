@@ -120,4 +120,4 @@ jobs:
           TAG: Turnip-A730-v${{ env.VERSION }}
         run: |
           gh release create "$TAG" dist/*.zip dist/*.sha256 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Turnip A730 v$VERSION" --notes-file notes.md --latest
+            --title "Turnip A730 v$VERSION (Energy-Aware Test)" --notes-file notes.md --prerelease --latest=false
