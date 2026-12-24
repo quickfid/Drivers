@@ -128,28 +128,12 @@
     "ru": "LRZ не пишется, если фрагментный шейдер читает input attachments: не пропадают нужные объекты"
   },
   {
-    "file": "a730/0018-tu-Wait-for-pending-occlusion-query-writes-before-re.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Wait for pending occlusion results before a query reset, so a late write no longer overwrites it (Mesa 98d1136247)",
-    "ru": "Ожидание незаписанных результатов occlusion query перед сбросом (на A730 не действует: нужна функция более новых GPU)"
-  },
-  {
     "file": "a730/0019-tu-WFI-before-reading-registers-that-were-just-writt.patch",
     "targets": [
       "a730"
     ],
     "summary": "Wait for idle before reading registers that were just written, in GMEM stores and transform feedback (Mesa 1c87c60187)",
     "ru": "Ожидание перед чтением только что записанных регистров"
-  },
-  {
-    "file": "a730/0020-tu-autotune-Count-samples-passed-per-tile-in-GMEM.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "Count autotuner samples per tile, so a render pass preempted between tiles is not measured short (Mesa 0dd04efaaf)",
-    "ru": "Autotuner считает сэмплы по каждому тайлу (на A730 не действует: нужна функция более новых GPU)"
   },
   {
     "file": "a730/0021-tu-Dirty-shader-consts-on-set-bind-only-if-shaders-u.patch",
@@ -559,6 +543,126 @@
     "summary": "Mark the dynamic descriptor sizes of empty shaders unknown (Mesa 245fb9d0b8)",
     "ru": "Библиотеки конвейеров: верные смещения динамических буферов",
     "added_after": "1.0.4",
+    "kind": "render"
+  },
+  {
+    "file": "tu/0003-tu-release-oversized-cs-bos-on-reset.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Release oversized command stream BOs on reset instead of keeping bloated buffers in RAM (ARMSX2 Turnip by Brian Degenhardt)",
+    "ru": "Раздутые буферы команд (CS BO) освобождаются при сбросе, меньше лишнего расхода ОЗУ",
+    "added_after": "1.0.7",
+    "kind": "perf"
+  },
+  {
+    "file": "tu/0010-tu-early-z-for-safe-depth-direction-without-lrz.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Keep Early-Z enabled for safe depth directions when LRZ is disabled, cutting fragment overdraw and GPU power (ARMSX2 Turnip by Brian Degenhardt)",
+    "ru": "Early-Z остаётся включённым при безопасном тесте глубины без LRZ: меньше лишних фрагментных шейдеров и ниже нагрев GPU",
+    "added_after": "1.0.7",
+    "kind": "perf"
+  },
+  {
+    "file": "tu/0011-tu-cache-memavailable-budget.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Cache /proc/meminfo MemAvailable reads for 100 ms to avoid repeated CPU syscalls on memory budget queries (ARMSX2 Turnip by Brian Degenhardt)",
+    "ru": "Кэширование чтения /proc/meminfo (MemAvailable) раз в 100 мс: меньше системных вызовов CPU",
+    "added_after": "1.0.7",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0064-ir3-allow-ei-in-non-start-blocks-in-uniform-control-.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Release fragment shader inputs earlier with (ei) in uniform control flow; -17.87% Last baryf on average (Mesa 7578f49e1f)",
+    "ru": "Фрагментные шейдеры раньше освобождают входные буферы (ei): в среднем -17.9% по Last baryf, меньше нагрузка на регистры GPU",
+    "added_after": "1.0.7",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0065-ir3-keep-separate-dominance-stacks-in-merge_sets_int.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Keep separate dominance stacks in ir3 register allocator, up to 20x faster shader compilation on CPU with identical output (Mesa df4ac9017f)",
+    "ru": "Компилятор шейдеров ir3: до 20× быстрее аллокация регистров на CPU при побайтово том же коде шейдера",
+    "added_after": "1.0.7",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0066-ir3-implement-umul_32x16.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Implement umul_32x16 in ir3 for tighter integer multiply-add lowering (Mesa d30ddc5d29)",
+    "ru": "Шейдеры ir3: поддержка umul_32x16 для более компактного целочисленного умножения",
+    "added_after": "1.0.7",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0067-ir3-fuse-8-16bit-imad.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Fuse 8-bit and 16-bit integer multiply-add into hardware imad instructions (Mesa dbb6d6d963)",
+    "ru": "Шейдеры ir3: склейка 8/16-битных умножений со сложением в аппаратные инструкции imad",
+    "added_after": "1.0.7",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0068-ir3-disable-imul-umul_16x16.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Disable redundant imul to umul_16x16 lowering in favor of umad24 (Mesa 4381ad6ffc)",
+    "ru": "Шейдеры ir3: отключено лишнее понижение imul в umul_16x16 в пользу umad24",
+    "added_after": "1.0.7",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0069-tu-Lower-optimalBufferCopy-Offset-RowPitch-Alignment.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Lower optimalBufferCopyOffsetAlignment and optimalBufferCopyRowPitchAlignment to 64 bytes to match Android Vulkan profile (Mesa f657bc3863)",
+    "ru": "Выравнивание копирования буферов снижено до 64 байт, как в Android Vulkan profile и драйвере Qualcomm",
+    "added_after": "1.0.7",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0070-ir3-sched-order-kills-after-bary.f-s-with-DAG-edges.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Order shader kills after bary.f instructions with DAG edges, fixing scheduler crashes (Mesa c0eb605afd)",
+    "ru": "Планировщик шейдеров ir3: правильный порядок kill после bary.f, исправлены падения при компиляции",
+    "added_after": "1.0.7",
+    "kind": "stable"
+  },
+  {
+    "file": "a730/0071-ir3-make-sure-ir3_context_error-is-actually-NORETURN.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Mark ir3_context_error NORETURN so release builds never continue past a compiler error (Mesa 8212596db4)",
+    "ru": "Компилятор ir3: гарантированный выход при критической ошибке в release-сборках",
+    "added_after": "1.0.7",
+    "kind": "stable"
+  },
+  {
+    "file": "a730/0072-ir3-Use-NIR-lowering-for-find_lsb-instead-of-home-ro.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Use standard NIR lowering for find_lsb to fix 16-bit handling (Mesa ed2c40e6e7)",
+    "ru": "Шейдеры ir3: исправлена работа 16-битного find_lsb через стандартный NIR lowering",
+    "added_after": "1.0.7",
     "kind": "render"
   }
 ]

@@ -1,0 +1,36 @@
+From 4381ad6ffc61ffd38747e34763a59d9e9d5efde6 Mon Sep 17 00:00:00 2001
+From: Georg Lehmann <dadschoorse@gmail.com>
+Date: Tue, 1 Dec 2026 22:25:07 +0100
+Subject: [PATCH] ir3: disable imul -> umul_16x16 optimization
+
+There is no known mad to fuse umul_16x16 with 32bit iadd.
+Meanwhile, umul24 supports everything umul_16x16 does
+and can be fused to umad24. So assuming throughput/latency
+is the same, it is the better choice.
+
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46978>
+---
+ src/freedreno/ir3/ir3_compiler.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/ir3/ir3_compiler.c b/src/freedreno/ir3/ir3_compiler.c
+index ea4d329bc6f0..0825f01edd40 100644
+--- a/src/freedreno/ir3/ir3_compiler.c
++++ b/src/freedreno/ir3/ir3_compiler.c
+@@ -162,7 +162,12 @@ static const nir_shader_compiler_options ir3_base_options = {
+    .has_imul24 = true,
+    .has_umul24 = true,
+    .has_umad24 = true,
+-   .has_umul_16x16 = true,
++
++    /* umul24 can be fused to umad24, there is no known umad version
++     * that does 16bit * 16bit + 32bit.
++     */
++   .has_umul_16x16 = false,
++
+    .has_umul_32x16 = true,
+    .has_icsel_eqz32 = true,
+    .has_icsel_eqz16 = true,
+-- 
+GitLab
+
