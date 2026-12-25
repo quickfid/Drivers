@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
 """
 CPU Encoder Hot-Path Optimization for Adreno 730 / Peanuts Native:
-tu_cmd_buffer.cc (tu_push_descriptor_set):
-Bypass vk_common_CmdBindDescriptorSets indirect dispatch table and dynamic
-offset loop on every vkCmdPushDescriptorSet call (~3,800 calls/frame in BotW),
-and skip GPU suballoc + memcpy on empty writes when layout/va are unchanged.
+1. tu_push_descriptor_set:
+   Bypass vk_common_CmdBindDescriptorSets indirect dispatch table and dynamic
+   offset loop on every vkCmdPushDescriptorSet call (~3,500 calls/frame in BotW),
+   and skip GPU suballoc + memcpy on empty writes when layout/va are unchanged.
+2. tu_CmdBindVertexBuffers2:
+   Skip redundant sub_cs draw-state allocation, VFD_VERTEX_BUFFER register
+   emission, and TU_CMD_DIRTY_VERTEX_BUFFERS when bound base/size are unchanged
+   (~3,650 calls/frame in BotW). Dynamic strides are always updated first.
+3. tu_create_cmd_buffer:
+   Increase initial draw_cs (4096 -> 8192 dwords = 32 KB) and sub_cs
+   (2048 -> 8192 dwords = 32 KB) chunks to eliminate mid-frame BO reallocations
+   and suballocator lock contention on 4,000-draw / 3,500-push-descriptor frames.
 (KGSL submit zero-alloc TLS reuse is already provided by kgsl_a730_tuning.py.)
 """
 from pathlib import Path
@@ -111,15 +119,130 @@ tu_push_descriptor_set(struct tu_cmd_buffer *cmd,
    tu_dirty_desc_sets(cmd, bind_point);
 }"""
 
+VB_ANCHOR = """VKAPI_ATTR void VKAPI_CALL
+tu_CmdBindVertexBuffers2(VkCommandBuffer commandBuffer,
+                         uint32_t firstBinding,
+                         uint32_t bindingCount,
+                         const VkBuffer *pBuffers,
+                         const VkDeviceSize *pOffsets,
+                         const VkDeviceSize *pSizes,
+                         const VkDeviceSize *pStrides)
+{
+   VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
+   struct tu_cs cs;
+
+   cmd->state.max_vbs_bound = MAX2(
+      cmd->state.max_vbs_bound, firstBinding + bindingCount);
+
+   if (pStrides) {
+      vk_cmd_set_vertex_binding_strides(&cmd->vk, firstBinding, bindingCount,
+                                        pStrides);
+   }
+
+   cmd->state.vertex_buffers.size = 4 * cmd->state.max_vbs_bound;
+   cmd->state.vertex_buffers.iova =
+      tu_cs_draw_state(&cmd->sub_cs, &cs, cmd->state.vertex_buffers.size).iova;
+
+   for (uint32_t i = 0; i < bindingCount; i++) {
+      if (pBuffers[i] == VK_NULL_HANDLE) {
+         cmd->state.vb[firstBinding + i].base = 0;
+         cmd->state.vb[firstBinding + i].size = 0;
+      } else {
+         struct tu_buffer *buf = tu_buffer_from_handle(pBuffers[i]);
+         cmd->state.vb[firstBinding + i].base = vk_buffer_address(&buf->vk, pOffsets[i]);
+         cmd->state.vb[firstBinding + i].size =
+            vk_buffer_range(&buf->vk, pOffsets[i], pSizes ? pSizes[i] : VK_WHOLE_SIZE);
+      }
+   }
+
+   for (uint32_t i = 0; i < cmd->state.max_vbs_bound; i++) {
+      tu_cs_emit_regs(&cs,
+                      A6XX_VFD_VERTEX_BUFFER_BASE(i, .qword = cmd->state.vb[i].base),
+                      A6XX_VFD_VERTEX_BUFFER_SIZE(i, cmd->state.vb[i].size));
+   }
+
+   cmd->state.dirty |= TU_CMD_DIRTY_VERTEX_BUFFERS;
+}"""
+
+VB_REPLACE = """VKAPI_ATTR void VKAPI_CALL
+tu_CmdBindVertexBuffers2(VkCommandBuffer commandBuffer,
+                         uint32_t firstBinding,
+                         uint32_t bindingCount,
+                         const VkBuffer *pBuffers,
+                         const VkDeviceSize *pOffsets,
+                         const VkDeviceSize *pSizes,
+                         const VkDeviceSize *pStrides)
+{
+   VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
+   struct tu_cs cs;
+
+   if (pStrides) {
+      vk_cmd_set_vertex_binding_strides(&cmd->vk, firstBinding, bindingCount,
+                                        pStrides);
+   }
+
+   const uint32_t new_max = MAX2(cmd->state.max_vbs_bound, firstBinding + bindingCount);
+   bool changed = (new_max > cmd->state.max_vbs_bound) ||
+                  (cmd->state.vertex_buffers.iova == 0);
+   cmd->state.max_vbs_bound = new_max;
+
+   for (uint32_t i = 0; i < bindingCount; i++) {
+      uint64_t new_base = 0;
+      uint32_t new_size = 0;
+      if (pBuffers[i] != VK_NULL_HANDLE) {
+         struct tu_buffer *buf = tu_buffer_from_handle(pBuffers[i]);
+         new_base = vk_buffer_address(&buf->vk, pOffsets[i]);
+         new_size = vk_buffer_range(&buf->vk, pOffsets[i],
+                                    pSizes ? pSizes[i] : VK_WHOLE_SIZE);
+      }
+      if (cmd->state.vb[firstBinding + i].base != new_base ||
+          cmd->state.vb[firstBinding + i].size != new_size) {
+         cmd->state.vb[firstBinding + i].base = new_base;
+         cmd->state.vb[firstBinding + i].size = new_size;
+         changed = true;
+      }
+   }
+
+   if (!changed)
+      return;
+
+   cmd->state.vertex_buffers.size = 4 * cmd->state.max_vbs_bound;
+   cmd->state.vertex_buffers.iova =
+      tu_cs_draw_state(&cmd->sub_cs, &cs, cmd->state.vertex_buffers.size).iova;
+
+   for (uint32_t i = 0; i < cmd->state.max_vbs_bound; i++) {
+      tu_cs_emit_regs(&cs,
+                      A6XX_VFD_VERTEX_BUFFER_BASE(i, .qword = cmd->state.vb[i].base),
+                      A6XX_VFD_VERTEX_BUFFER_SIZE(i, cmd->state.vb[i].size));
+   }
+
+   cmd->state.dirty |= TU_CMD_DIRTY_VERTEX_BUFFERS;
+}"""
+
+CS_ANCHOR = """   tu_cs_init(&cmd_buffer->draw_cs, device, TU_CS_MODE_GROW, 4096, "draw cs");
+   tu_cs_init(&cmd_buffer->tile_store_cs, device, TU_CS_MODE_GROW, 2048, "tile store cs");
+   tu_cs_init(&cmd_buffer->draw_epilogue_cs, device, TU_CS_MODE_GROW, 4096, "draw epilogue cs");
+   tu_cs_init(&cmd_buffer->sub_cs, device, TU_CS_MODE_SUB_STREAM, 2048, "draw sub cs");"""
+
+CS_REPLACE = """   tu_cs_init(&cmd_buffer->draw_cs, device, TU_CS_MODE_GROW, 8192, "draw cs");
+   tu_cs_init(&cmd_buffer->tile_store_cs, device, TU_CS_MODE_GROW, 2048, "tile store cs");
+   tu_cs_init(&cmd_buffer->draw_epilogue_cs, device, TU_CS_MODE_GROW, 4096, "draw epilogue cs");
+   tu_cs_init(&cmd_buffer->sub_cs, device, TU_CS_MODE_SUB_STREAM, 8192, "draw sub cs");"""
+
 
 def main() -> None:
     p = Path("src/freedreno/vulkan/tu_cmd_buffer.cc")
     text = p.read_text()
-    c = text.count(CMD_ANCHOR)
-    if c != 1:
-        raise SystemExit(f"ERROR: tu_push_descriptor_set in {p}: expected 1 match, found {c}")
-    text = text.replace(CMD_ANCHOR, CMD_REPLACE, 1)
-    print(f"Patched tu_push_descriptor_set inline fast-path in {p}")
+    for old, new, label in [
+        (CMD_ANCHOR, CMD_REPLACE, "tu_push_descriptor_set inline fast-path"),
+        (VB_ANCHOR, VB_REPLACE, "tu_CmdBindVertexBuffers2 redundant-bind elision"),
+        (CS_ANCHOR, CS_REPLACE, "larger initial draw_cs/sub_cs chunks (32 KB)"),
+    ]:
+        c = text.count(old)
+        if c != 1:
+            raise SystemExit(f"ERROR: {label} in {p}: expected 1 match, found {c}")
+        text = text.replace(old, new, 1)
+        print(f"Patched {label} in {p}")
     p.write_text(text)
 
 
