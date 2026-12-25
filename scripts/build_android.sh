@@ -58,7 +58,10 @@ if [[ "${PGO_MODE:-none}" == "generate" ]]; then
   pgo_ldflags="-fprofile-generate=${pgo_dir}"
 elif [[ "${PGO_MODE:-none}" == "use" ]]; then
   : "${PGO_PROFILE:?set PGO_PROFILE to a .profdata file when PGO_MODE=use}"
-  pgo_cflags="-fprofile-use=${PGO_PROFILE} -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date"
+  pgo_cflags="-fprofile-use=${PGO_PROFILE} -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fsplit-machine-functions"
+  if [[ "${LTO:-1}" == "1" ]]; then
+    pgo_ldflags="-Wl,-mllvm,-split-machine-functions"
+  fi
 fi
 cflags="-D__ANDROID__ -O3 -march=armv8.5-a+fp16+dotprod+crypto+crc -mtune=cortex-a710 ${lto_cflags} ${pgo_cflags} -fno-plt -fno-math-errno -fno-trapping-math -ffunction-sections -fdata-sections -fomit-frame-pointer -fmerge-all-constants -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
 ldflags="${lto_ldflags} ${pgo_ldflags} -Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed"
