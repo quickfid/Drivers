@@ -250,8 +250,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "ir3/preamble: wave128 early-preamble cost scaling (1.5x) for A7xx fragment and compute shaders to hoist more uniform math out of per-pixel/per-thread loops",
-    "ru": "Wave128 Early-Preamble Hoisting: учёт wave128 во фрагментных и compute-шейдерах A730 — больше uniform-математики выносится в аппаратный early_preamble (1 раз на объект вместо каждого пикселя, 100% FP32)",
+    "summary": "ir3/preamble: full 2.0x wave128 early-preamble cost scaling for A7xx fragment and compute shaders to hoist more uniform math into hardware SHPS",
+    "ru": "Wave128 Early-Preamble Hoisting (2.0x): точный учёт wave128 во фрагментных и compute-шейдерах A730 — больше uniform-математики выносится в аппаратный early_preamble (SHPS, 100% FP32)",
     "added_after": "1.0.19",
     "kind": "perf"
   },
@@ -280,8 +280,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu/kgsl: inline push descriptor set bind fast-path and lock-free reusable tu_kgsl_queue_submit cache",
-    "ru": "Оптимизация CPU-энкодера (Push Descriptors + KGSL Submit): прямой bind push-дескрипторов без лишнего диспатча и lock-free реюз структуры сабмита KGSL (~1800 меньше malloc/free в сек)",
+    "summary": "tu: inline push descriptor set bind, redundant vertex buffer bind elision, and 32 KB draw_cs/sub_cs chunks for high-draw frames",
+    "ru": "Оптимизация CPU-энкодера: прямой bind push-дескрипторов, пропуск повторных bind vertex buffers без изменений и увеличенные чанки draw_cs/sub_cs (32 КБ)",
     "added_after": "1.0.27",
     "kind": "perf"
   },
