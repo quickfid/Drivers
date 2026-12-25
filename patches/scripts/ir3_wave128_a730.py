@@ -81,6 +81,7 @@ a7xx_should_double_fp32(struct ir3_shader_variant *v, unsigned regs_count)
    uint32_t efu_ops = 0;
    uint32_t shared_or_preamble_ops = 0;
    uint32_t total_body_ops = 0;
+   bool has_kill = v->has_kill;
 
    foreach_block (block, &v->ir->block_list) {
       if (block == after_preamble)
@@ -92,6 +93,8 @@ a7xx_should_double_fp32(struct ir3_shader_variant *v, unsigned regs_count)
       foreach_instr (instr, &block->instr_list) {
          if (is_meta(instr))
             continue;
+         if (instr->opc == OPC_KILL)
+            has_kill = true;
          if (in_preamble) {
             shared_or_preamble_ops++;
             continue;
@@ -115,7 +118,8 @@ a7xx_should_double_fp32(struct ir3_shader_variant *v, unsigned regs_count)
 
    /* Tier 2 (17..24 vec4, >= 4 waves/SP): Wave128 only for non-divergent, low-EFU
     * shaders with substantial SHPS preamble / shared scalar work. */
-   return divergent_branches == 0 &&
+   return !has_kill &&
+          divergent_branches == 0 &&
           efu_ops * 8 <= alu_ops &&
           shared_or_preamble_ops >= 8 &&
           shared_or_preamble_ops * 7 >= total_body_ops;
