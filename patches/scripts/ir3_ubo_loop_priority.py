@@ -20,7 +20,7 @@ ensures the hottest constant loads get 1-cycle constfile access first, with
 from pathlib import Path
 
 ANCHOR_HELPER = """static uint32_t
-const_align_vec4(const struct ir3_compiler *compiler)"""
+const_align_vec4(struct ir3_compiler *compiler)"""
 
 REPLACE_HELPER = """static unsigned
 ubo_block_priority(const nir_block *block)
@@ -43,7 +43,7 @@ ubo_block_priority(const nir_block *block)
 }
 
 static uint32_t
-const_align_vec4(const struct ir3_compiler *compiler)"""
+const_align_vec4(struct ir3_compiler *compiler)"""
 
 ANCHOR_GLOBAL = """   nir_foreach_function (function, nir) {
       if (function->impl && !function->is_preamble) {
