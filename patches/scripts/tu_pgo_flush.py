@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Add Android-safe LLVM PGO profile flushing (active ONLY when -DTU_PGO_GENERATE is set).
-
-Android apps rarely call exit(0) cleanly; they stay alive or get SIGKILLed.
-When TU_PGO_GENERATE is defined during a PGO instrumentation build, flush
-__llvm_profile_write_file() periodically every 10,000 KGSL submits (~15-20s)
-and on tu_DestroyDevice(). Compiles to zero code in normal/PGO-use builds.
-"""
+"""Add Android-safe LLVM PGO profile flushing (active ONLY when -DTU_PGO_GENERATE is set)."""
 from pathlib import Path
 
 # 1) tu_device.cc: flush on tu_DestroyDevice
@@ -37,18 +31,20 @@ if "TU_PGO_GENERATE" not in dev_src:
 # 2) tu_knl_kgsl.cc: periodic flush every 10,000 submits (~15-20s gameplay)
 kgsl_path = Path("src/freedreno/vulkan/tu_knl_kgsl.cc")
 kgsl_src = kgsl_path.read_text()
-anchor_kgsl_fn = """static VkResult
-kgsl_queue_submit(struct tu_queue *queue, void *_submit,"""
-anchor_kgsl = """   struct tu_kgsl_queue_submit *submit =
+anchor_kgsl = """static VkResult
+kgsl_queue_submit(struct tu_queue *queue, void *_submit,
+                  struct vk_sync_wait *waits, uint32_t wait_count,
+                  struct vk_sync_signal *signals, uint32_t signal_count,
+                  struct tu_u_trace_submission_data *u_trace_submission_data)
+{
+   struct tu_kgsl_queue_submit *submit =
       static_cast<struct tu_kgsl_queue_submit *>(_submit);"""
 
-replacement_kgsl_fn = """#ifdef TU_PGO_GENERATE
+replacement_kgsl = """#ifdef TU_PGO_GENERATE
 extern "C" int __llvm_profile_write_file(void);
 #endif
 
-""" + anchor_kgsl_fn
-
-replacement_kgsl = anchor_kgsl + """
+""" + anchor_kgsl + """
 
 #ifdef TU_PGO_GENERATE
    {
@@ -63,10 +59,7 @@ replacement_kgsl = anchor_kgsl + """
    }
 #endif"""
 
-assert anchor_kgsl_fn in kgsl_src, "kgsl_queue_submit fn anchor not found"
 assert anchor_kgsl in kgsl_src, "kgsl_queue_submit anchor not found"
 if "TU_PGO_GENERATE" not in kgsl_src:
-    kgsl_src = kgsl_src.replace(anchor_kgsl_fn, replacement_kgsl_fn, 1)
-    kgsl_src = kgsl_src.replace(anchor_kgsl, replacement_kgsl, 1)
-    kgsl_path.write_text(kgsl_src)
+    kgsl_path.write_text(kgsl_src.replace(anchor_kgsl, replacement_kgsl, 1))
     print("Patched src/freedreno/vulkan/tu_knl_kgsl.cc for periodic PGO flush")
