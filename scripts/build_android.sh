@@ -50,8 +50,18 @@ c_ld = '$ndk/ld.lld'
 cpp_ld = '$ndk/ld.lld'
 INI
 
-cflags="-D__ANDROID__ -O3 -march=armv8.5-a+fp16+dotprod+crypto+crc -mtune=cortex-a710 ${lto_cflags} -fno-plt -fno-math-errno -fno-trapping-math -ffunction-sections -fdata-sections -fomit-frame-pointer -fmerge-all-constants -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
-ldflags="${lto_ldflags} -Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed"
+pgo_cflags=""
+pgo_ldflags=""
+if [[ "${PGO_MODE:-none}" == "generate" ]]; then
+  pgo_dir="${PGO_OUT_DIR:-/storage/emulated/0/Download/turnip_pgo}"
+  pgo_cflags="-DTU_PGO_GENERATE -fprofile-generate=${pgo_dir}"
+  pgo_ldflags="-fprofile-generate=${pgo_dir}"
+elif [[ "${PGO_MODE:-none}" == "use" ]]; then
+  : "${PGO_PROFILE:?set PGO_PROFILE to a .profdata file when PGO_MODE=use}"
+  pgo_cflags="-fprofile-use=${PGO_PROFILE} -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date"
+fi
+cflags="-D__ANDROID__ -O3 -march=armv8.5-a+fp16+dotprod+crypto+crc -mtune=cortex-a710 ${lto_cflags} ${pgo_cflags} -fno-plt -fno-math-errno -fno-trapping-math -ffunction-sections -fdata-sections -fomit-frame-pointer -fmerge-all-constants -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
+ldflags="${lto_ldflags} ${pgo_ldflags} -Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed"
 CFLAGS="$cflags" CXXFLAGS="$cflags -fno-rtti" LDFLAGS="$ldflags" meson setup "$work/build" "$work/mesa" \
   --cross-file "$work/cross.ini" --native-file "$work/native.ini" --prefix "$work/install" \
   -Dbuildtype=release -Db_ndebug=true -Dstrip=true "${lto[@]}" \
