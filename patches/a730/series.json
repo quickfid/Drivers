@@ -274,5 +274,35 @@
     "ru": "Новый проход оптимизатора ir3_opt_absneg (MR !37924, Igalia): вклеивает -x и |x| прямо в модификаторы ALU-инструкций (затрагивает 5.15% шейдеров, меньше размер кода, регистры и (sy)-синхронизации)",
     "added_after": "1.0.23",
     "kind": "perf"
+  },
+  {
+    "file": "scripts/tu_cpu_hotpath_a730.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu/kgsl: inline push descriptor set bind fast-path and lock-free reusable tu_kgsl_queue_submit cache",
+    "ru": "Оптимизация CPU-энкодера (Push Descriptors + KGSL Submit): прямой bind push-дескрипторов без лишнего диспатча и lock-free реюз структуры сабмита KGSL (~1800 меньше malloc/free в сек)",
+    "added_after": "1.0.27",
+    "kind": "perf"
+  },
+  {
+    "file": "scripts/tu_autotune_a730.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu/autotune: remove arbitrary +10% GMEM penalty and halve drawcall overhead on Adreno 7xx (2 MB GMEM)",
+    "ru": "Тюнинг автотюнера GMEM/SYSMEM под 2 МБ GMEM у Adreno 730: убран искусственный штраф +10% для GMEM — меньше трафика LPDDR5 DRAM и нагрева",
+    "added_after": "1.0.27",
+    "kind": "perf"
+  },
+  {
+    "file": "scripts/ir3_wave128_a730.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3: extend A7xx FP32 Wave128 register threshold from 12 to 16 vec4s (64 full regs, >= 6 waves/SP)",
+    "ru": "Расширение порога Wave128 на Adreno 730 (до 64 full-регистров / 16 vec4): пограничные FP32-шейдеры BotW и ZeroFG переходят с Wave64 на Wave128 при >= 6 волнах на SP (100% FP32)",
+    "added_after": "1.0.27",
+    "kind": "perf"
   }
 ]
