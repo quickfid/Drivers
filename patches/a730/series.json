@@ -321,5 +321,12 @@
       "a730"
     ],
     "note": "Android-safe PGO profile auto-flush hook (only active when -DTU_PGO_GENERATE is set)"
+  },
+  {
+    "file": "scripts/ir3_no_vs_preamble_a730.py",
+    "targets": [
+      "a730"
+    ],
+    "note": "Skip uniform-math preamble on Vertex Shaders (matches Qualcomm driver & faux123 v1.3.1; 100% FP32 safe)"
   }
 ]
