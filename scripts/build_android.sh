@@ -9,10 +9,12 @@ variant=$target
 lto=()
 # Mesa refuses LTO because it hides bugs, so packages built with it need one without it next to them.
 lto_cflags=""
+lto_ldflags=""
 if [[ "${LTO:-0}" == 1 ]]; then
   variant="$target-lto"
   lto=(-Db_lto=true -Db_lto_mode=default -Dallow-broken-lto=true)
-  lto_cflags="-fwhole-program-vtables"
+  lto_cflags="-flto=full -fwhole-program-vtables"
+  lto_ldflags="-flto=full"
 fi
 work="$root/work/$variant"
 out="$root/out/$variant"
@@ -49,7 +51,7 @@ cpp_ld = '$ndk/ld.lld'
 INI
 
 cflags="-D__ANDROID__ -O3 -march=armv8.5-a+fp16+dotprod+crypto+crc -mtune=cortex-a710 ${lto_cflags} -fno-plt -fno-math-errno -fno-trapping-math -ffunction-sections -fdata-sections -fomit-frame-pointer -fmerge-all-constants -Wno-error -Wno-deprecated-declarations -Wno-incompatible-pointer-types-discards-qualifiers -Wno-incompatible-pointer-types"
-ldflags="-Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed"
+ldflags="${lto_ldflags} -Wl,-O3,--lto-O3,-Bsymbolic-functions,--icf=safe,--gc-sections,--as-needed"
 CFLAGS="$cflags" CXXFLAGS="$cflags -fno-rtti" LDFLAGS="$ldflags" meson setup "$work/build" "$work/mesa" \
   --cross-file "$work/cross.ini" --native-file "$work/native.ini" --prefix "$work/install" \
   -Dbuildtype=release -Db_ndebug=true -Dstrip=true "${lto[@]}" \
