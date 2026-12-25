@@ -1,91 +1,131 @@
 # Turnip A730
 
-Кастомный Vulkan-драйвер **Mesa Turnip** для **Adreno 730 / 725** (Snapdragon 8 Gen 1 и 8+ Gen 1, `a7xx gen1`, Android 15+), заточенный под **Peanuts Native** и другие Vulkan-эмуляторы.
+👉 **[Download Latest Release — Turnip A730 v1.0.46](https://github.com/quickfid/Drivers/releases/latest)**
 
-Главная цель — **ровный фреймтайм без микрофризов, минимальный нагрев и расход батареи, и 100% честная картинка без артефактов (полный FP32)**.
+<details open>
+<summary><b>🇷🇺 Русский</b></summary>
 
-> **Основа:** форк и развитие **[DD-Turnip (Droid-Deck/Drivers)](https://github.com/Droid-Deck/Drivers)**, перенесённый на актуальный **Mesa `main`** (`37685b9c3e`).
+Специализированный Vulkan-драйвер **Mesa Turnip** на базе **[DD-Turnip](https://github.com/Droid-Deck/Drivers)** и актуальной **Mesa `main` (`37685b9c3e`)** для видеочипов **Adreno 730 / 725** (Android 15+).
 
----
+Цель сборки — стабильная частота кадров, снижение нагрева и расхода батареи при полном сохранении качества графики (**FP32**).
 
-## Скачать последнюю версию
+### Какой файл выбрать
 
-👉 **[Releases — Turnip A730 v1.0.41 (Latest)](https://github.com/quickfid/Drivers/releases/latest)**
+| Файл | LTO | PGO | Рекомендация |
+| :--- | :---: | :---: | :--- |
+| **`Turnip-A730-v1.0.46.zip`** | Да | Да | **Основной** для Snapdragon 8+ Gen 1, 8 Gen 1, 7+ Gen 2 — высокая производительность при сниженном нагреве |
+| **`Turnip-A730-v1.0.46-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых Adreno 740 / 750 / 735 |
+| **`Turnip-A730-v1.0.46-noLTO.zip`** | Нет | Да | Запасной вариант с PGO на случай редкой несовместимости с LTO |
+| **`Turnip-A730-v1.0.46-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант без LTO и PGO (со всеми патчами) |
 
-- **`Turnip-A730-v1.0.41.zip`** — основная сборка с **Full LTO + On-Device PGO + ARMv8.5-A + No-VS-Preamble** (рекомендуется для Snapdragon 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2).
-- **`Turnip-A730-v1.0.41-noPGO.zip`** — универсальная сборка с **Full LTO + ARMv8.5-A + No-VS-Preamble, без PGO** (для любых игр и совместимых Adreno 740/750/735).
-- **`Turnip-A730-v1.0.41-noLTO.zip`** — запасная сборка без LTO (на случай редкой несовместимости).
+### Совместимость по процессорам
 
----
+- **Основные (`v1.0.46.zip`):** Snapdragon **8+ Gen 1** (Adreno 730), **8 Gen 1** (Adreno 730), **7+ Gen 2** (Adreno 725).
+- **Совместимые (`-noPGO.zip`):** Snapdragon **8 Gen 2** (Adreno 740), **8 Gen 3** (Adreno 750), **8s Gen 3** (Adreno 735).
+- **Не поддерживаются:** Snapdragon **888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(нет поддержки инструкций `ARMv8.5-A`)* и **8 Elite** *(Adreno 830)*.
 
-## Для каких процессоров подходит драйвер (проверено по коду сборки)
+### Результаты тестов
 
-### Предпочтительные (100% нативная оптимизация)
-- **Snapdragon 8+ Gen 1** (`SM8475`, Adreno 730) — **главный целевой процессор** (именно на нём собран PGO-профиль и настроено `-mtune=cortex-a710`)
-- **Snapdragon 8 Gen 1** (`SM8450`, Adreno 730)
-- **Snapdragon 7+ Gen 2** (`SM7475`, Adreno 725 — тот же кристалл `a7xx gen1` с 2 МБ GMEM)
+*POCO F5 Pro (Snapdragon 8+ Gen 1 / Adreno 730, Android 15), Zelda: Breath of the Wild 1.9.0 + DLC, 30 к/с, SGSR1, Peanuts Native (`DM_VK_CHUNK_PASS=200`):*
 
-Почему именно они: драйвер собран с флагами `-march=armv8.5-a+fp16+dotprod+crypto+crc -mtune=cortex-a710`, автотюнер GMEM (`tu_autotune_a730.py`) и порог Wave128 (`ir3_wave128_a730.py`) рассчитаны под параметры Adreno 730/725 (`2 МБ GMEM`, `reg_size_vec4 = 96`), а фиксы `MR !45752`, `MR !46556`, `MR !47479` адресно правят `a7xx gen1`.
-
-### Совместимы (работают, но без адресного профилирования)
-- **Snapdragon 8 Gen 2** (Adreno 740), **8 Gen 3** (Adreno 750), **8s Gen 3** (Adreno 735) — их ядра поддерживают `ARMv8.5-A`, а патчи (`chip >= 7` / `gen == 7`) применимы ко всей линейке A7xx. Для них лучше выбирать сборку **`Turnip-A730-v1.0.41-noPGO.zip`**.
-
-### Не подойдёт
-- **Snapdragon 888 / 888+ / 870 / 865 / 855 / 778G / 7 Gen 1** — их ядра (ARMv8.2-A) **не поддерживают инструкции `ARMv8.5-A`** (вылет с `SIGILL`), плюс у большинства из них GPU Adreno 6xx.
-- **Snapdragon 8 Elite (Adreno 830, `a8xx`)** — другое поколение GPU.
-
----
-
-## Сравнение всех трёх поколений драйвера (реальные тесты)
-
-Замеры сделаны на **POCO F5 Pro** (Snapdragon 8+ Gen 1 / Adreno 730, Android 15) в **The Legend of Zelda: Breath of the Wild (1.9.0 + DLC, 30 FPS, SGSR1)** в Peanuts Native (`DM_VK_CHUNK_PASS=200`):
-
-| Показатель | Первые сборки (`v1.0.6`–`v1.0.19`) | Прошлая база (`v1.0.35`, Full LTO + ARMv8.5-A) | Финал (`v1.0.41`, Full LTO + PGO + No-VS-Preamble) |
+| Показатель | Начальные (`v1.0.6`–`v1.0.19`) | Промежуточная (`v1.0.35`) | Финальная (`v1.0.46`) |
 | :--- | :--- | :--- | :--- |
-| **Фреймтайм и просадки** | Скачки фреймтайма, дропы на 1–2 кадра | **30.2 fps** (`p50 33.12 / p95 33.18 мс`), `0 dropped` (12 600 кадров) | **30.2 fps** (`p50 33.11 / p95 33.14 / max 33.17 мс`), **`0 dropped`** на 19 371 кадре (11 мин) |
-| **CPU-энкодер (`encoder on a core`)** | `12.2–13.7 мс` | `10.5–12.3 мс` (`12.3 мс` при ~3 900 draws) | **`10.4 мс`** при ~3 900 draws (**−1.9 мс** к `v1.0.35`, **−3.3 мс** к старту) |
-| **`draws` (при ~3 900 draws/кадр)** | `2.43–2.65 мс` | `2.15 мс` | **`1.63 мс`** (**−24%** к `v1.0.35`, **−35%** к старту; на 5 278 draws — `2.01 мс` = `0.38 мкс/draw`) |
-| **`push descriptors` (при ~3 900 draws)** | `1.58–1.62 мс` | `1.22 мс` (`1.42–1.44 мс` в пиках) | **`1.01 мс`** (**−17%** к `v1.0.35`, **−37%** к старту) |
-| **`passes` / `part submits` (~3 900 draws)** | `~1.35 мс` / `~1.45 мс` | `1.18 мс` / `1.34 мс` | **`0.97 мс`** (**−18%**) / **`0.89 мс`** (**−34%**) |
-| **Нагрузка GPU (`GPU busy p50 / p90`)** | пики `25.0 / 26.8 мс` (`v1.0.27`: `22.8 / 25.0 мс`) | `21.4 / 24.2 мс` | **`20.9 мс`** при ~3 900 draws (`21.4–22.5 мс` даже на 5 278 draws), `GPU clock floor` **100% на `0%`** |
-| **Потребление и нагрев** | `4.5–5.2 Вт` (пики до `7 Вт`), заметный нагрев через 10–15 мин | `~4.3 Вт`, `thermal 0` (7 мин), пик SoC `70 °C` | **`~4 Вт`**, **`thermal 0` все 11 минут**, телефон остаётся холодным, без троттлинга |
-| **Качество картинки** | 100% FP32 | 100% FP32 (ноль артефактов, SGSR / ZeroFG) | **100% FP32** (ноль артефактов, `0 failed` пайплайнов, SGSR / ZeroFG) |
+| **Стабильность кадров** | Скачки и пропуски | **30.2 к/с** (`33.12 / 33.18 мс`) | **30.2 к/с** (`33.13 / 33.17 мс`), **99.90%** в такт экрану |
+| **Нагрузка GPU (средние / тяжёлые сцены)** | `22.8–25.0` / `25.0–26.8 мс` | `21.4` / `22.8–24.2 мс` | **`20.9–21.8`** / **`22.1–22.4 мс`** |
+| **Процессор (`draws` / `push descriptors`)** | `2.43–2.65` / `1.58–1.62 мс` | `2.15–2.25` / `1.22–1.44 мс` | **`1.80–1.91`** / **`1.00 мс`** |
+| **Питание и нагрев** | `4.5–5.2 Вт` (пики `7 Вт`) | `~4.3 Вт`, без троттлинга | **`~4.0–4.2 Вт`**, АКБ **~39 °C** за 15 мин |
+| **Загрузка кэша шейдеров (2-й запуск)** | `~4–5 с` | `4.2 с` | **`0.4 с`** *(0 ошибок)* |
+| **Качество графики** | FP32 | FP32 | **Полная точность FP32** |
+
+**Главные итоги:**
+- Нагрузка GPU в тяжёлых сценах снижена на **2,5–4,4 мс/кадр** при **99.90%** попаданий в VSync.
+- Ключевые вызовы драйвера на CPU ускорены на **28–37%**, ожидание драйвера игровым потоком — **`0.00 мс`**.
+- Потребление снижено с `4.5–5.2 Вт` до **`~4.0–4.2 Вт`**, температура батареи — **~39 °C** за 15 минут без троттлинга.
+- Повторный прогрев кэша ускорен с `~4–5 с` до **`0.4 с`** (0 ошибок компиляции и 0 разрывов звука).
+
+### Ключевые улучшения
+
+**Собственные доработки:**
+- **Компиляция и профиль:** Full LTO + `ARMv8.5-A` / `Cortex-A710`, реальное профилирование на устройстве (**PGO**) и разделение частого/редкого кода (`Machine Function Splitting`).
+- **Видеочип Adreno 730 (`ir3`):** адаптивный `Wave128` v2 с исправлением простоя малых compute-шейдеров (`≤ 64` потоков → `Wave64`), вынос общих вычислений в `Early-Preamble` и приоритет быстрой памяти констант для циклов.
+- **CPU, GMEM и KGSL:** ускорение `Push Descriptors` и пропуск повторных `BindVertexBuffers2`, настройка 2 МБ GMEM (гистерезис 15%, прореживание 1/8), кэш меток и ускоренная отправка команд в KGSL.
+
+**Патчи из открытых проектов:**
+- **[DD-Turnip](https://github.com/Droid-Deck/Drivers) и Leb-Sun:** резерв 1/8 ОЗУ (`PR #64`), `IMapper5` + `UBWC swapchain` на Android 15, сжатый `retained NIR`.
+- **ARMSX2 Turnip (Brian Degenhardt):** `Early-Z` без `LRZ`, кэш `/proc/meminfo`, очистка раздутых CS BO, фикс восстановления `draw state`.
+- **[faux123](https://github.com/faux123/turnip-faux123-driver) (`v1.3.1`):** отключение преамбулы вершинных шейдеров (как в драйвере Qualcomm).
+- **Mesa Merge Requests:** `MR !47708` (7 новых классов аппаратного сжатия UBWC), `!45752`, `!46556`, `!47680`, `!47716`, `!37924`, `!47185`, `!47665`, `!47740`, `!47572`, `!43714`, `!47371`, `!47732`, `!47479`.
+
+### Установка (Peanuts Native)
+
+1. Скачайте нужный `.zip` (распаковывать не нужно) и выберите его в **Settings → Graphics → GPU driver → From a file**.
+2. Для *Zelda: BotW* (30 к/с) рекомендуется добавить в **Extra environment**: `DM_VK_CHUNK_PASS=200`.
+3. Первый запуск пересоберёт кэш шейдеров — оценивайте плавность и нагрев со второго запуска.
+
+</details>
+
+<details>
+<summary><b>🇬🇧 English</b></summary>
+
+Custom **Mesa Turnip** Vulkan driver based on **[DD-Turnip](https://github.com/Droid-Deck/Drivers)** and latest **Mesa `main` (`37685b9c3e`)**, tailored for **Adreno 730 / 725** (Android 15+).
+
+Goal: flat frametimes, lower heat and battery draw, with **100% full FP32 visual accuracy** and zero compromises.
+
+### Which File to Download
+
+| File | LTO | PGO | Best For |
+| :--- | :---: | :---: | :--- |
+| **`Turnip-A730-v1.0.46.zip`** | Yes | Yes | **Primary build** for Snapdragon 8+ Gen 1, 8 Gen 1, 7+ Gen 2 — high performance with lower heat |
+| **`Turnip-A730-v1.0.46-noPGO.zip`** | Yes | No | **Universal build** for any game/emulator and compatible Adreno 740 / 750 / 735 devices |
+| **`Turnip-A730-v1.0.46-noLTO.zip`** | No | Yes | Fallback build with PGO if a specific game dislikes Full LTO |
+| **`Turnip-A730-v1.0.46-noLTO-noPGO.zip`** | No | No | Clean fallback build without LTO or PGO (all driver patches included) |
+
+### SoC Compatibility
+
+- **Primary (`v1.0.46.zip`):** Snapdragon **8+ Gen 1** (Adreno 730), **8 Gen 1** (Adreno 730), **7+ Gen 2** (Adreno 725).
+- **Compatible (`-noPGO.zip`):** Snapdragon **8 Gen 2** (Adreno 740), **8 Gen 3** (Adreno 750), **8s Gen 3** (Adreno 735).
+- **Not supported:** Snapdragon **888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(lacks `ARMv8.5-A` ISA)* and **8 Elite** *(Adreno 830)*.
+
+### Benchmark Results
+
+*POCO F5 Pro (Snapdragon 8+ Gen 1 / Adreno 730, Android 15), Zelda: Breath of the Wild 1.9.0 + DLC, 30 fps cap, SGSR1, Peanuts Native (`DM_VK_CHUNK_PASS=200`):*
+
+| Metric | Early Builds (`v1.0.6`–`v1.0.19`) | Intermediate (`v1.0.35`) | Final (`v1.0.46`) |
+| :--- | :--- | :--- | :--- |
+| **Frametime stability** | Spikes & frame drops | **30.2 fps** (`33.12 / 33.18 ms`) | **30.2 fps** (`33.13 / 33.17 ms`), **99.90%** on VSync grid |
+| **GPU busy (medium / heavy scenes)** | `22.8–25.0` / `25.0–26.8 ms` | `21.4` / `22.8–24.2 ms` | **`20.9–21.8`** / **`22.1–22.4 ms`** |
+| **CPU hot calls (`draws` / `push descriptors`)** | `2.43–2.65` / `1.58–1.62 ms` | `2.15–2.25` / `1.22–1.44 ms` | **`1.80–1.91`** / **`1.00 ms`** |
+| **Power & thermals** | `4.5–5.2 W` (`7 W` peaks) | `~4.3 W`, no throttling | **`~4.0–4.2 W`**, battery **~39 °C** over 15 min |
+| **Shader cache warm-up (2nd launch)** | `~4–5 s` | `4.2 s` | **`0.4 s`** *(0 failed pipelines)* |
+| **Visual quality** | Full FP32 | Full FP32 | **100% Full FP32** |
+
+**Key Highlights:**
+- **2.5–4.4 ms lower GPU busy** in heavy scenes, with **99.90%** of frames landing on the VSync grid.
+- **28–37% faster CPU driver hot calls**, with **`0.00 ms`** game wait on the replay worker.
+- Power reduced from `4.5–5.2 W` to **`~4.0–4.2 W`**, battery stays around **~39 °C** over 15 min with zero throttling.
+- Warm shader prewarm cut from `~4–5 s` to **`0.4 s`** (0 failed pipelines, 0 audio underruns).
+
+### Key Improvements
+
+**Original Work:**
+- **Compiler & Layout:** Full LTO + `ARMv8.5-A` / `Cortex-A710` tuning, real on-device **LLVM IR PGO**, and `Machine Function Splitting`.
+- **Adreno 730 GPU (`ir3`):** Adaptive `Wave128` v2 with small compute workgroup fix (`≤ 64` threads → `Wave64`), boosted `Early-Preamble`, and 4-tier loop-first `constfile` priority.
+- **CPU, GMEM & KGSL:** Fast `Push Descriptors`, redundant `BindVertexBuffers2` skip, 2 MB GMEM autotune (15% hysteresis, 1/8 sampling), lock-free KGSL timestamp cache & zero-alloc submits.
+
+**Upstream & Community Patches:**
+- **[DD-Turnip](https://github.com/Droid-Deck/Drivers) & Leb-Sun:** 1/8 RAM system reserve (`PR #64`), `IMapper5` + Android 15 `UBWC swapchain`, compressed `retained NIR`.
+- **ARMSX2 Turnip (Brian Degenhardt):** `Early-Z` without `LRZ`, `/proc/meminfo` cache, oversized CS BO cleanup, static pipeline `draw state` fix.
+- **[faux123](https://github.com/faux123/turnip-faux123-driver) (`v1.3.1`):** Skip Vertex Shader preamble (matching Qualcomm's driver).
+- **Mesa Merge Requests:** `MR !47708` (7 missing UBWC format classes), `!45752`, `!46556`, `!47680`, `!47716`, `!37924`, `!47185`, `!47665`, `!47740`, `!47572`, `!43714`, `!47371`, `!47732`, `!47479`.
+
+### Installation (Peanuts Native)
+
+1. Download the `.zip` (do not extract) and select it under **Settings → Graphics → GPU driver → From a file**.
+2. For *Zelda: BotW* (30 fps), adding `DM_VK_CHUNK_PASS=200` to **Extra environment** is recommended.
+3. The first launch rebuilds the shader cache — evaluate smoothness and thermals from the second launch onward.
+
+</details>
 
 ---
 
-## Что улучшено
-
-### 1. Сборка, PGO и компилятор (быстрее процессор, меньше нагрев)
-- **Реальный on-device LLVM IR PGO (`Profile-Guided Optimization`)** — профиль собран прямо на POCO F5 Pro в реальной игре (**7 802 функции**, **18.6 млрд вызовов**) и зашит в сборку (`patches/a730/turnip_pgo.profraw.gz`). Ускоряет горячие функции CPU-энкодера (`draws`, `push descriptors`, `passes`, `part submits`) на **17–34%**.
-- **Full LTO + `-fwhole-program-vtables`** (Clang 19 / Android NDK r28) — компилятор оптимизирует весь драйвер целиком, убирая лишние переходы между модулями.
-- **Инструкции процессора Snapdragon 8+ Gen 1 (`-march=armv8.5-a+fp16+dotprod+crypto+crc -mtune=cortex-a710`)** — код драйвера настроен ровно под ядра ARMv9 и Cortex-A710.
-
-### 2. Наши собственные оптимизации под Adreno 730 и Peanuts Native
-- **Расширенный режим Wave128 на Adreno 730** (`ir3_wave128_a730.py`) — пограничные FP32-шейдеры (до 64 полных регистров) выполняются пачками по 128 потоков вместо 64.
-- **Усиленный Wave128 Early-Preamble `2.0×` (FS/CS) + No-VS-Preamble** (`ir3_wave128_preamble.py` + `ir3_no_vs_preamble_a730.py`) — выносит общую математику в `SHPS` на пиксельных/compute-шейдерах и отключает лишнюю преамбулу на вершинных шейдерах (как в закрытом драйвере Qualcomm и `faux123 v1.3.1`).
-- **Ускорение горячего пути CPU-энкодера** (`tu_cpu_hotpath_a730.py`): прямой бинд Push Descriptors, пропуск повторных `vkCmdBindVertexBuffers2`, увеличенные буферы команд `draw_cs` / `sub_cs` (32 КБ).
-- **Тюнинг быстрой памяти чипа GMEM (2 МБ)** (`autotune_hysteresis.py` + `tu_autotune_a730.py`) — убран лишний штраф на GMEM, добавлен 15% гистерезис и прорежены замеры до 1 из 8 кадров.
-- **Быстрый KGSL и синхронизация** (`kgsl_a730_tuning.py` + `cs_and_sync_fastpath.py`) — lock-free кэш GPU-меток, zero-alloc `vkQueueSubmit`, высокий приоритет контекста KGSL и быстрый путь для семафоров.
-
-### 3. Патчи и фиксы из открытых источников (и откуда они взяты)
-- **Из [DD-Turnip (Droid-Deck/Drivers)](https://github.com/Droid-Deck/Drivers) и Leb-Sun:** `IMapper5` + `UBWC swapchain` + детектор `UBWC`, резерв 1/8 ОЗУ для системы (`PR #64`), `DEVICE_LOCAL-only` и сжатое хранение `retained NIR`.
-- **Из ARMSX2 Turnip (Brian Degenhardt):** `Early-Z` без LRZ, кэш `/proc/meminfo` (100 мс), освобождение раздутых CS BO при сбросе, восстановление `draw state` после статических пайплайнов.
-- **Из [faux123/turnip-faux123-driver](https://github.com/faux123/turnip-faux123-driver) (v1.3.1):** отключение uniform-преамбулы для вершинных шейдеров (`VS`).
-- **Из открытых Merge Request'ов Mesa (Freedreno / Turnip / Qualcomm / Igalia):** `MR !45752` + `MR !46556`, `MR !47680`, `MR !47716`, `MR !37924` (`ir3_opt_absneg`), `MR !47185` + `MR !47665`, `MR !47740` + `MR !47572`, `MR !43714` + `MR !47371`, `MR !47732` + `MR !47479`.
-
----
-
-## Установка (Peanuts Native)
-
-1. Скачайте `Turnip-A730-v1.0.41.zip` из раздела [Releases](https://github.com/quickfid/Drivers/releases/latest) (распаковывать не нужно).
-2. В Peanuts Native откройте **Settings › Graphics › GPU driver › From a file › Pick a zip file** (и проверьте, чтобы в индивидуальных настройках самой игры тоже был выбран `v1.0.41`).
-3. Для *Zelda: BotW* при 30 FPS рекомендуется добавить в Extra environment переменную `DM_VK_CHUNK_PASS=200`.
-4. Первый запуск пересоберёт кэш шейдеров; оценивайте плавность и энергопотребление со второго запуска.
-
----
-
-## Благодарности
-
-- **[Droid-Deck/Drivers (DD-Turnip)](https://github.com/Droid-Deck/Drivers)** — базовая инфраструктура сборки и патчи под Android/A730.
-- **ARMSX2 Turnip (Brian Degenhardt)**, **Leb-Sun** и **faux123** — патчи Early-Z, памяти, IMapper5, UBWC и No-VS-Preamble.
-- **Mesa / Freedreno / Turnip / Qualcomm / Igalia** — основной драйвер и открытые Merge Request'ы.
+**Credits:** [Droid-Deck/Drivers (DD-Turnip)](https://github.com/Droid-Deck/Drivers) · ARMSX2 Turnip (Brian Degenhardt) · Leb-Sun · [faux123](https://github.com/faux123/turnip-faux123-driver) · Mesa / Freedreno / Turnip / Qualcomm / Igalia
