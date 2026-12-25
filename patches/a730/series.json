@@ -310,8 +310,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "ir3: extend A7xx FP32 Wave128 register threshold from 12 to 16 vec4s (64 full regs, >= 6 waves/SP)",
-    "ru": "Расширение порога Wave128 на Adreno 730 (до 64 full-регистров / 16 vec4): пограничные FP32-шейдеры BotW и ZeroFG переходят с Wave64 на Wave128 при >= 6 волнах на SP (100% FP32)",
+    "summary": "ir3: adaptive A7xx Wave128 heuristic (small compute WG Wave64 fix + divergence/EFU/preamble scoring)",
+    "ru": "Адаптивный Wave128 для Adreno 730: фикс малых compute-групп (<=64 потока -> Wave64, убирает 50% простоя ALU) + умный скоринг Wave128 по SHPS-преамбуле, дивергенции и EFU (100% FP32)",
     "added_after": "1.0.27",
     "kind": "perf"
   },
