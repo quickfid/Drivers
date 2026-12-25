@@ -310,9 +310,9 @@
     "targets": [
       "a730"
     ],
-    "summary": "ir3: adaptive A7xx Wave128 heuristic (small compute WG Wave64 fix + divergence/EFU/preamble scoring)",
-    "ru": "Адаптивный Wave128 для Adreno 730: фикс малых compute-групп (<=64 потока -> Wave64, убирает 50% простоя ALU) + умный скоринг Wave128 по SHPS-преамбуле, дивергенции и EFU (100% FP32)",
-    "added_after": "1.0.27",
+    "summary": "ir3: adaptive A7xx Wave128 heuristic (small compute WG Wave64 fix + divergence/EFU/kill/preamble scoring)",
+    "ru": "Адаптивный Wave128 v2 для Adreno 730: фикс малых compute-групп (<=64 -> Wave64) + умный скоринг по SHPS-преамбуле, дивергенции, EFU и OPC_KILL (100% FP32)",
+    "added_after": "1.0.41",
     "kind": "perf"
   },
   {
@@ -333,6 +333,26 @@
     "summary": "ir3: skip uniform-math preamble on Vertex Shaders (matches Qualcomm driver & faux123 v1.3.1, 100% FP32 safe)",
     "ru": "Отключение uniform-преамбулы для вершинных шейдеров (VS) на Adreno 730 (как в закрытом драйвере Qualcomm и faux123 v1.3.1): убирает лишний оверхед на 3500–5200 мелких draw-вызовах за кадр",
     "added_after": "1.0.35",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0016-tu-ubwc-compat-classes-mr47708.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu: add missing UBWC compatibility classes for B8G8R8A8, R16, A2B10G10R10, R16G16B16A16, R32 (Mesa MR !47708)",
+    "ru": "Расширение аппаратного сжатия без потерь UBWC (Mesa MR !47708) на 7 пропущенных семейств форматов (включая A2B10G10R10 и R16/R16G16B16A16 из BotW) — меньше трафика LPDDR5 и ниже ватты",
+    "added_after": "1.0.41",
+    "kind": "perf"
+  },
+  {
+    "file": "scripts/ir3_ubo_loop_priority.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3: 4-tier loop-first & unconditional-first constfile priority for UBO and global-const loads",
+    "ru": "4-уровневый приоритет сверхбыстрой памяти констант constfile (вложенные циклы -> циклы -> безусловный код -> if-ветки) для UBO и bufferDeviceAddress — меньше обращений к кэшу UCHE",
+    "added_after": "1.0.41",
     "kind": "perf"
   }
 ]
