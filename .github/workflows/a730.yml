@@ -7,6 +7,10 @@ on:
         description: Publish a GitHub pre-release (main only)
         type: boolean
         default: true
+      pgo_mode:
+        description: PGO mode (none, generate, use)
+        type: string
+        default: use
   pull_request:
     paths:
       - '.github/workflows/a730.yml'
@@ -52,10 +56,27 @@ jobs:
           local-cache: true
       - name: Pinned Mesa
         run: scripts/fetch_mesa.sh mesa "$(cat patches/a730/mesa-commit)"
+      - name: Prepare PGO profile (if pgo_mode=use)
+        if: ${{ (inputs.pgo_mode || 'use') == 'use' }}
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          PROFDATA="$PWD/turnip.profdata"
+          if [ -f patches/a730/turnip_pgo.profraw.gz ]; then
+            gzip -dc patches/a730/turnip_pgo.profraw.gz > turnip_pgo.profraw
+            "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" merge -output="$PROFDATA" turnip_pgo.profraw
+            "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" show "$PROFDATA" | head -20
+          else
+            echo "ERROR: patches/a730/turnip_pgo.profraw.gz not found"
+            exit 1
+          fi
+          echo "PGO_PROFILE=$PROFDATA" >> "$GITHUB_ENV"
       - name: Build
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
           LTO: ${{ matrix.lto }}
+          PGO_MODE: ${{ inputs.pgo_mode || 'use' }}
         run: |
           set -euo pipefail
           scripts/build_android.sh mesa a730 2>&1 | tee build.log

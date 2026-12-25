@@ -314,5 +314,25 @@
     "ru": "Расширение порога Wave128 на Adreno 730 (до 64 full-регистров / 16 vec4): пограничные FP32-шейдеры BotW и ZeroFG переходят с Wave64 на Wave128 при >= 6 волнах на SP (100% FP32)",
     "added_after": "1.0.27",
     "kind": "perf"
+  },
+  {
+    "file": "scripts/tu_pgo_flush.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu/pgo: Android-safe LLVM IR PGO auto-flush hook (active only under -DTU_PGO_GENERATE)",
+    "ru": "Инфраструктура реального on-device PGO (LLVM IR): автосохранение профиля на Android (в финальных сборках без -DTU_PGO_GENERATE нулевой оверхед)",
+    "added_after": "1.0.35",
+    "kind": "perf"
+  },
+  {
+    "file": "scripts/ir3_no_vs_preamble_a730.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3: skip uniform-math preamble on Vertex Shaders (matches Qualcomm driver & faux123 v1.3.1, 100% FP32 safe)",
+    "ru": "Отключение uniform-преамбулы для вершинных шейдеров (VS) на Adreno 730 (как в закрытом драйвере Qualcomm и faux123 v1.3.1): убирает лишний оверхед на 3500–5200 мелких draw-вызовах за кадр",
+    "added_after": "1.0.35",
+    "kind": "perf"
   }
 ]
