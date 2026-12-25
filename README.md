@@ -12,8 +12,27 @@
 
 👉 **[Releases — Turnip A730 v1.0.41 (Latest)](https://github.com/quickfid/Drivers/releases/latest)**
 
-- **`Turnip-A730-v1.0.41.zip`** — основная сборка с **Full LTO + On-Device PGO + ARMv8.5-A + No-VS-Preamble** (рекомендуется).
+- **`Turnip-A730-v1.0.41.zip`** — основная сборка с **Full LTO + On-Device PGO + ARMv8.5-A + No-VS-Preamble** (рекомендуется для Snapdragon 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2).
+- **`Turnip-A730-v1.0.41-noPGO.zip`** — универсальная сборка с **Full LTO + ARMv8.5-A + No-VS-Preamble, без PGO** (для любых игр и совместимых Adreno 740/750/735).
 - **`Turnip-A730-v1.0.41-noLTO.zip`** — запасная сборка без LTO (на случай редкой несовместимости).
+
+---
+
+## Для каких процессоров подходит драйвер (проверено по коду сборки)
+
+### Предпочтительные (100% нативная оптимизация)
+- **Snapdragon 8+ Gen 1** (`SM8475`, Adreno 730) — **главный целевой процессор** (именно на нём собран PGO-профиль и настроено `-mtune=cortex-a710`)
+- **Snapdragon 8 Gen 1** (`SM8450`, Adreno 730)
+- **Snapdragon 7+ Gen 2** (`SM7475`, Adreno 725 — тот же кристалл `a7xx gen1` с 2 МБ GMEM)
+
+Почему именно они: драйвер собран с флагами `-march=armv8.5-a+fp16+dotprod+crypto+crc -mtune=cortex-a710`, автотюнер GMEM (`tu_autotune_a730.py`) и порог Wave128 (`ir3_wave128_a730.py`) рассчитаны под параметры Adreno 730/725 (`2 МБ GMEM`, `reg_size_vec4 = 96`), а фиксы `MR !45752`, `MR !46556`, `MR !47479` адресно правят `a7xx gen1`.
+
+### Совместимы (работают, но без адресного профилирования)
+- **Snapdragon 8 Gen 2** (Adreno 740), **8 Gen 3** (Adreno 750), **8s Gen 3** (Adreno 735) — их ядра поддерживают `ARMv8.5-A`, а патчи (`chip >= 7` / `gen == 7`) применимы ко всей линейке A7xx. Для них лучше выбирать сборку **`Turnip-A730-v1.0.41-noPGO.zip`**.
+
+### Не подойдёт
+- **Snapdragon 888 / 888+ / 870 / 865 / 855 / 778G / 7 Gen 1** — их ядра (ARMv8.2-A) **не поддерживают инструкции `ARMv8.5-A`** (вылет с `SIGILL`), плюс у большинства из них GPU Adreno 6xx.
+- **Snapdragon 8 Elite (Adreno 830, `a8xx`)** — другое поколение GPU.
 
 ---
 
