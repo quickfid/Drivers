@@ -10,7 +10,7 @@ on:
       pgo_mode:
         description: PGO mode (none, generate, use)
         type: string
-        default: none
+        default: use
   pull_request:
     paths:
       - '.github/workflows/a730.yml'
@@ -57,7 +57,7 @@ jobs:
       - name: Pinned Mesa
         run: scripts/fetch_mesa.sh mesa "$(cat patches/a730/mesa-commit)"
       - name: Prepare PGO profile (if pgo_mode=use)
-        if: ${{ inputs.pgo_mode == 'use' }}
+        if: ${{ (inputs.pgo_mode || 'use') == 'use' }}
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
@@ -76,7 +76,7 @@ jobs:
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
           LTO: ${{ matrix.lto }}
-          PGO_MODE: ${{ inputs.pgo_mode || 'none' }}
+          PGO_MODE: ${{ inputs.pgo_mode || 'use' }}
         run: |
           set -euo pipefail
           scripts/build_android.sh mesa a730 2>&1 | tee build.log
