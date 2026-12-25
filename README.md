@@ -1,35 +1,69 @@
 # Turnip A730
 
-Кастомный Vulkan-драйвер **Mesa Turnip** для **Adreno 730 / 725** (Snapdragon 8 и 8+ Gen 1, `a7xx gen1`, Android 15+), оптимизированный под **Peanuts Native** и другие Vulkan-эмуляторы с упором на стабильный фреймтайм, минимальный нагрев и 100% точность картинки (полный FP32).
+Кастомный Vulkan-драйвер **Mesa Turnip** для **Adreno 730 / 725** (Snapdragon 8 Gen 1 и 8+ Gen 1, `a7xx gen1`, Android 15+), заточенный под **Peanuts Native** и другие Vulkan-эмуляторы.
+
+Главная цель — **ровный фреймтайм без микрофризов, ниже нагрев и расход батареи, и 100% честная картинка без артефактов (полный FP32)**.
 
 > **Основа:** форк и развитие **[DD-Turnip (Droid-Deck/Drivers)](https://github.com/Droid-Deck/Drivers)**, перенесённый на актуальный **Mesa `main`** (`37685b9c3e`).
 
+---
+
 ## Скачать последнюю версию
 
-👉 **[Releases — Turnip A730 v1.0.27 (Latest)](https://github.com/quickfid/Drivers/releases/latest)**
+👉 **[Releases — Turnip A730 v1.0.35 (Latest)](https://github.com/quickfid/Drivers/releases/latest)**
 
-- **`Turnip-A730-v1.0.27.zip`** — основная сборка с **ThinLTO** (рекомендуется).
-- **`Turnip-A730-v1.0.27-noLTO.zip`** — запасная сборка без LTO (на случай редкой несовместимости).
+- **`Turnip-A730-v1.0.35.zip`** — основная сборка с **Full LTO + ARMv8.5-A** (рекомендуется).
+- **`Turnip-A730-v1.0.35-noLTO.zip`** — запасная сборка без LTO (на случай редкой несовместимости).
 
-## Ключевые оптимизации
+---
 
-- **Свежий Mesa `main` (`37685b9c3e`)** + **Android NDK r28 (Clang 19)**, **ThinLTO**, `-march=armv8.2-a+fp16+dotprod -mtune=cortex-x2`.
-- **Компилятор `ir3` для Adreno 730:**
-  - `MR !45752` + `MR !46556` + **Wave128 Early-Preamble Hoisting** — полноценный и защищённый аппаратный `early_preamble` + `scalar_predicates` на A7xx gen1.
-  - `MR !47680` — фикс планировщика `ir3` (меньше расход регистров и spilling).
-  - `MR !47716` — uniform read-only SSBO через `ldib` (UCHE) вместо перегрузки TP.
-  - `MR !37924` (`ir3_opt_absneg`, Igalia) — сворачивание `-x` и `|x|` в модификаторы ALU.
-  - `MR !47185` + `MR !47665` — быстрее компиляция шейдеров и компактный спиллер.
-- **KGSL, GMEM и синхронизация:** lock-free кэш timestamp, zero-alloc `thread_local` submit, `KGSL_CONTEXT_PWR_CONSTRAINT` с fallback, чанк CS 64 КБ, fast-path в `kgsl_syncobj_merge()`, автотюнер GMEM с 15% гистерезисом и прореживанием замеров `1/8`.
-- **Пайплайны, память, LRZ и Android 15:** `MR !47740` (пайплайн в 4.2× меньше), `MR !47572` (пул субаллокаторов), `MR !47732`, `MR !47479` (`sparseResidencyImage2D`), `MR !43714`, `MR !47371` (LRZ на sparse MRT), сжатый `retained NIR`, `IMapper5`, `UBWC swapchain`, Early-Z без LRZ, кэш `MemAvailable`.
+## Что улучшено простым языком
+
+### 1. Сборка и компилятор (быстрее процессор, меньше нагрев)
+- **Full LTO + `-fwhole-program-vtables`** (Clang 19 / Android NDK r28) — компилятор оптимизирует весь драйвер целиком, а не по кусочкам: убирает лишние переходы и ускоряет горячие функции отправки кадров.
+- **Инструкции процессора Snapdragon 8+ Gen 1 (`-march=armv8.5-a+fp16+dotprod+crypto+crc -mtune=cortex-a710`)** — код драйвера настроен ровно под ядра ARMv9 и Cortex-A710, на которых крутится поток кодирования Vulkan.
+
+### 2. Наши собственные оптимизации под Adreno 730 и Peanuts Native
+- **Расширенный режим Wave128 на Adreno 730** (`ir3_wave128_a730.py`) — пограничные FP32-шейдеры (до 64 полных регистров) теперь выполняются пачками по 128 потоков вместо 64. GPU работает эффективнее и меньше греется, картинка на 100% точная.
+- **Усиленный Wave128 Early-Preamble `2.0×`** (`ir3_wave128_preamble.py`) — общие вычисления (uniform-математика) выносятся в аппаратную преамбулу чипа `SHPS` и считаются **1 раз на объект вместо каждого пикселя**.
+- **Ускорение горячего пути CPU-энкодера** (`tu_cpu_hotpath_a730.py`):
+  - **Быстрая передача Push Descriptors** — прямой бинд без лишних обходов (~3 500 вызовов каждый кадр в BotW).
+  - **Пропуск повторных `vkCmdBindVertexBuffers2`** — если вершинные буферы не поменялись, драйвер не тратит CPU и память GPU на их повторную запись (~3 650 вызовов/кадр).
+  - **Увеличенные буферы команд `draw_cs` / `sub_cs` (32 КБ)** — меньше переаллокаций памяти и пауз в середине тяжёлых кадров.
+- **Тюнинг быстрой памяти чипа GMEM (2 МБ)** (`autotune_hysteresis.py` + `tu_autotune_a730.py`) — убран лишний штраф на GMEM, добавлен 15% гистерезис (чтобы режим не «прыгал» туда-сюда каждый кадр) и замеры прорежены до 1 из 8 кадров. Меньше гоняется внешняя ОЗУ (LPDDR5) → ниже нагрев и расход Ватт.
+- **Быстрый KGSL и синхронизация** (`kgsl_a730_tuning.py` + `cs_and_sync_fastpath.py`) — lock-free кэш GPU-меток (убирает лишние системные вызовы ядра), zero-alloc отправка кадров (`vkQueueSubmit`), высокий приоритет контекста KGSL и быстрый путь для семафоров.
+
+### 3. Патчи и фиксы из открытых источников (и откуда они взяты)
+- **Из [DD-Turnip (Droid-Deck/Drivers)](https://github.com/Droid-Deck/Drivers) и Leb-Sun:**
+  - `IMapper5` + `UBWC swapchain` + детектор `UBWC` — полноценное аппаратное сжатие буферов экрана на Android 15 (меньше трафика памяти).
+  - Резерв 1/8 ОЗУ для системы (`PR #64`, `0012-tu-budget-leaves-memory-for-the-system.patch`) — защищает игру от принудительного закрытия Android (LMKD) в долгих сессиях.
+  - Отдельный тип памяти `DEVICE_LOCAL-only` и сжатое хранение `retained NIR` — меньше расход ОЗУ и промахов кэша CPU.
+- **Из ARMSX2 Turnip (Brian Degenhardt):**
+  - `Early-Z` без LRZ — отсекает невидимые пиксели до запуска тяжёлых шейдеров (меньше нагрузки на GPU).
+  - Кэш чтения `/proc/meminfo` (раз в 100 мс вместо каждого запроса) — меньше системных вызовов CPU.
+  - Освобождение раздутых буферов команд (CS BO) при сбросе и корректное восстановление `draw state` после статических пайплайнов.
+- **Из открытых Merge Request'ов Mesa (Freedreno / Turnip / Qualcomm / Igalia):**
+  - **`MR !45752` + `MR !46556`** — правильная работа и защита быстрого аппаратного `early_preamble` и `scalar_predicates` на Adreno 730 (`a7xx gen1`).
+  - **`MR !47680`** — улучшенный планировщик `ir3` (меньше расход регистров и сбросов в память).
+  - **`MR !47716`** — чтение uniform SSBO через быстрый кэш UCHE (`ldib`) вместо перегрузки текстурного блока (как в закрытом драйвере Qualcomm).
+  - **`MR !37924`** (`ir3_opt_absneg`, Igalia) — вклеивает `-x` и `|x|` прямо в инструкции ALU (короче и быстрее шейдеры).
+  - **`MR !47185` + `MR !47665`** — быстрее компиляция шейдеров и компактнее работа с памятью.
+  - **`MR !47740` + `MR !47572`** — структура пайплайна меньше в 4.2 раза (11.5 → 2.7 КБ) + пул субаллокаторов памяти (меньше микрофризов и расхода ОЗУ).
+  - **`MR !43714` + `MR !47371`** — убран лишний сброс кэша GPU в конце sysmem-проходов и сохранён LRZ на разреженных MRT.
+  - **`MR !47732` + `MR !47479`** — правильный порядок типов памяти Vulkan и поддержка `sparseResidencyImage2D` на Adreno 725/730.
+
+---
 
 ## Установка (Peanuts Native)
 
-1. Скачайте `.zip` из раздела [Releases](https://github.com/quickfid/Drivers/releases/latest) (распаковывать не нужно).
-2. Откройте **Settings › Graphics › GPU driver › From a file › Pick a zip file**.
+1. Скачайте `Turnip-A730-v1.0.35.zip` из раздела [Releases](https://github.com/quickfid/Drivers/releases/latest) (распаковывать не нужно).
+2. В Peanuts Native откройте **Settings › Graphics › GPU driver › From a file › Pick a zip file** (и проверьте, чтобы в индивидуальных настройках самой игры тоже был выбран новый драйвер).
 3. Первый запуск пересоберёт кэш шейдеров; оценивайте плавность и энергопотребление со второго запуска.
+
+---
 
 ## Благодарности
 
-- **[Droid-Deck/Drivers (DD-Turnip)](https://github.com/Droid-Deck/Drivers)** — базовая инфраструктура сборки и патчи для A730/Android.
-- **Mesa / Freedreno / Turnip / Igalia** — основной драйвер и открытые Merge Request'ы.
+- **[Droid-Deck/Drivers (DD-Turnip)](https://github.com/Droid-Deck/Drivers)** — базовая инфраструктура сборки и патчи под Android/A730.
+- **ARMSX2 Turnip (Brian Degenhardt)** и **Leb-Sun** — патчи Early-Z, памяти, IMapper5 и UBWC.
+- **Mesa / Freedreno / Turnip / Qualcomm / Igalia** — основной драйвер и открытые Merge Request'ы.
