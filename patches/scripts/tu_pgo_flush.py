@@ -11,7 +11,8 @@ from pathlib import Path
 # 1) tu_device.cc: flush on tu_DestroyDevice
 dev_path = Path("src/freedreno/vulkan/tu_device.cc")
 dev_src = dev_path.read_text()
-anchor_dev = """tu_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+anchor_dev = """VKAPI_ATTR void VKAPI_CALL
+tu_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
 {
    VK_FROM_HANDLE(tu_device, device, _device);
 
