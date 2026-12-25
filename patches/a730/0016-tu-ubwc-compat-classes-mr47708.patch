@@ -1,0 +1,176 @@
+From 34a3d6b7e04e33a7dba4453712ffaf7db9d06dd5 Mon Sep 17 00:00:00 2001
+From: rusmitkov <rusmitkov@gmail.com>
+Date: Fri, 18 Dec 2026 13:41:41 +0800
+Subject: [PATCH 1/3] tu: add FD6_UBWC_B8G8R8A8_INT to the compat table
+
+Add a compat class for the B8G8R8A8 integer formats.  B8G8R8A8_UNORM and
+B8G8R8A8_SRGB use it when ubwc_unorm_snorm_int_compatible is set; SNORM
+requires that property, while UINT and SINT always map to it.
+
+Assisted-by: LLM
+---
+ src/freedreno/common/freedreno_ubwc.h | 19 ++++++++++++++++---
+ 1 file changed, 16 insertions(+), 3 deletions(-)
+
+diff --git a/src/freedreno/common/freedreno_ubwc.h b/src/freedreno/common/freedreno_ubwc.h
+index a85ea6f26a39..45cb608db871 100644
+--- a/src/freedreno/common/freedreno_ubwc.h
++++ b/src/freedreno/common/freedreno_ubwc.h
+@@ -17,6 +17,7 @@ enum fd6_ubwc_compat_type {
+    FD6_UBWC_R8G8B8A8_UNORM,
+    FD6_UBWC_R8G8B8A8_INT,
+    FD6_UBWC_B8G8R8A8_UNORM,
++   FD6_UBWC_B8G8R8A8_INT,
+    FD6_UBWC_R16G16_UNORM,
+    FD6_UBWC_R16G16_INT,
+    FD6_UBWC_R16G16B16A16_UNORM,
+@@ -100,11 +101,23 @@ fd6_ubwc_compat_mode(const struct fd_dev_info *info, enum pipe_format format)
+ 
+    case PIPE_FORMAT_B8G8R8A8_UNORM:
+    case PIPE_FORMAT_B8G8R8A8_SRGB:
+-      /* The blob doesn't list these as compatible, but they surely are.
+-       * freedreno's happy to cast between them, and zink would really like
++      /* The blob doesn't list any of the B8G8R8A8 family as compatible, but
++       * the family agrees with itself: the formats only differ in how the
++       * same 32 bits are interpreted, so they share both the tiled layout
++       * (the swap is the same for all of them) and the UBWC encoding.
++       * freedreno is happy to cast between them, and zink would really like
+        * to.
+        */
+-      return FD6_UBWC_B8G8R8A8_UNORM;
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_B8G8R8A8_INT : FD6_UBWC_B8G8R8A8_UNORM;
++
++   case PIPE_FORMAT_B8G8R8A8_SNORM:
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_B8G8R8A8_INT : FD6_UBWC_UNKNOWN_COMPAT;
++
++   case PIPE_FORMAT_B8G8R8A8_UINT:
++   case PIPE_FORMAT_B8G8R8A8_SINT:
++      return FD6_UBWC_B8G8R8A8_INT;
+ 
+    default:
+       return FD6_UBWC_UNKNOWN_COMPAT;
+-- 
+GitLab
+
+
+From b18825f2a63a38b2bd54ccd5c29f15d105695d28 Mon Sep 17 00:00:00 2001
+From: rusmitkov <rusmitkov@gmail.com>
+Date: Sat, 19 Dec 2026 14:04:44 +0800
+Subject: [PATCH 2/3] tu: add R16 and packed-10-bit rows to the UBWC compat
+ table
+
+fd6_ubwc_compat_mode() has no entries for single-channel 16-bit formats
+or R10G10B10A2, so mutable format lists containing them lose UBWC
+compression.  Add rows for the R16 variants (UNORM, SNORM, UINT, SINT and
+FLOAT) and for R10G10B10A2_UNORM and R10G10B10A2_UINT, the two packed-10-bit
+formats with tiled entries.  Gate the new rows on
+ubwc_unorm_snorm_int_compatible so older chips keep them UNKNOWN.  R8 and
+3-component formats remain blocked by tu6_ubwc_possible(), not by this
+table.
+
+Assisted-by: LLM
+---
+ src/freedreno/common/freedreno_ubwc.h | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/src/freedreno/common/freedreno_ubwc.h b/src/freedreno/common/freedreno_ubwc.h
+index 45cb608db871..a5ad775086cb 100644
+--- a/src/freedreno/common/freedreno_ubwc.h
++++ b/src/freedreno/common/freedreno_ubwc.h
+@@ -26,6 +26,8 @@ enum fd6_ubwc_compat_type {
+    FD6_UBWC_R32G32_INT,
+    FD6_UBWC_R32G32B32A32_INT,
+    FD6_UBWC_R32_FLOAT,
++   FD6_UBWC_R16_INT,
++   FD6_UBWC_A2B10G10R10_INT,
+ };
+ 
+ static inline enum fd6_ubwc_compat_type
+@@ -82,6 +84,19 @@ fd6_ubwc_compat_mode(const struct fd_dev_info *info, enum pipe_format format)
+    case PIPE_FORMAT_R16G16B16A16_SINT:
+       return FD6_UBWC_R16G16B16A16_INT;
+ 
++   case PIPE_FORMAT_R16_UNORM:
++   case PIPE_FORMAT_R16_SNORM:
++   case PIPE_FORMAT_R16_UINT:
++   case PIPE_FORMAT_R16_SINT:
++   case PIPE_FORMAT_R16_FLOAT:
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_R16_INT : FD6_UBWC_UNKNOWN_COMPAT;
++
++   case PIPE_FORMAT_R10G10B10A2_UNORM:
++   case PIPE_FORMAT_R10G10B10A2_UINT:
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_A2B10G10R10_INT : FD6_UBWC_UNKNOWN_COMPAT;
++
+    case PIPE_FORMAT_R32_UINT:
+    case PIPE_FORMAT_R32_SINT:
+       return FD6_UBWC_R32_INT;
+-- 
+GitLab
+
+
+From c82673aae24e15b8a276d1fa9ee800343cc6ec66 Mon Sep 17 00:00:00 2001
+From: rusmitkov <rusmitkov@gmail.com>
+Date: Sat, 19 Dec 2026 14:05:39 +0800
+Subject: [PATCH 3/3] tu: add the _SFLOAT members to the integer UBWC compat
+ classes fd6_ubwc_compat_mode() returned UNKNOWN for every _FLOAT format.  The
+ float and integer views of a typeless family have the same bits, swizzle and
+ tiled markup, so map the float members to the existing integer compat
+ classes: R16G16_FLOAT, R16G16B16A16_FLOAT and R32/R32G32/R32G32B32A32 FLOAT
+ when ubwc_unorm_snorm_int_compatible is set.  Leave Z32_FLOAT UNKNOWN as it
+ is not part of a colour typeless family.
+
+Independent check with gpu-ratemeter (main@af00e6353bdd, GPU clock pinned
+220 -> 680 MHz, -freq=680, 2 measured rounds with arm rotation after a
+discarded warmup, imgbw bounded with -llc-size=16M -exec-size=64M): this
+stack against d050e9730a0 over the full vk.imgbw (8008 rows) plus
+vk.latency, vk.cs_launch and vk.bufbw stays inside the noise: family
+medians -0.3..+0.0%, 6 rows beyond +-5% split 4 better / 2 worse.  The
+new compat-table members change which UBWC mode float formats map to,
+not measurable bandwidth on this part.  Not measured: full vk.pix /
+vk.prim matrices, vkd.*, clients, dEQP.
+Assisted-by: LLM
+---
+ src/freedreno/common/freedreno_ubwc.h | 22 ++++++++++++++++++++--
+ 1 file changed, 20 insertions(+), 2 deletions(-)
+
+diff --git a/src/freedreno/common/freedreno_ubwc.h b/src/freedreno/common/freedreno_ubwc.h
+index a5ad775086cb..3a7393054cc0 100644
+--- a/src/freedreno/common/freedreno_ubwc.h
++++ b/src/freedreno/common/freedreno_ubwc.h
+@@ -109,9 +109,27 @@ fd6_ubwc_compat_mode(const struct fd_dev_info *info, enum pipe_format format)
+    case PIPE_FORMAT_R32G32B32A32_SINT:
+       return FD6_UBWC_R32G32B32A32_INT;
+ 
+-   case PIPE_FORMAT_Z32_FLOAT:
++   case PIPE_FORMAT_R16G16_FLOAT:
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_R16G16_INT : FD6_UBWC_UNKNOWN_COMPAT;
++
++   case PIPE_FORMAT_R16G16B16A16_FLOAT:
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_R16G16B16A16_INT : FD6_UBWC_UNKNOWN_COMPAT;
++
+    case PIPE_FORMAT_R32_FLOAT:
+-      /* TODO: a630 blob allows these, but not a660.  When is it legal? */
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_R32_INT : FD6_UBWC_UNKNOWN_COMPAT;
++
++   case PIPE_FORMAT_R32G32_FLOAT:
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_R32G32_INT : FD6_UBWC_UNKNOWN_COMPAT;
++
++   case PIPE_FORMAT_R32G32B32A32_FLOAT:
++      return info->props.ubwc_unorm_snorm_int_compatible ?
++         FD6_UBWC_R32G32B32A32_INT : FD6_UBWC_UNKNOWN_COMPAT;
++
++   case PIPE_FORMAT_Z32_FLOAT:
+       return FD6_UBWC_UNKNOWN_COMPAT;
+ 
+    case PIPE_FORMAT_B8G8R8A8_UNORM:
+-- 
+GitLab
+
