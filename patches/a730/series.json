@@ -5,7 +5,7 @@
       "a730"
     ],
     "summary": "Key the shader cache on FD_DEV_FEATURES, so switching a device property takes effect without clearing the cache",
-    "ru": "Кэш шейдеров учитывает переменную FD_DEV_FEATURES"
+    "ru": "\u041a\u044d\u0448 \u0448\u0435\u0439\u0434\u0435\u0440\u043e\u0432 \u0443\u0447\u0438\u0442\u044b\u0432\u0430\u0435\u0442 \u043f\u0435\u0440\u0435\u043c\u0435\u043d\u043d\u0443\u044e FD_DEV_FEATURES"
   },
   {
     "file": "scripts/gralloc_ubwc_detect.py",
@@ -13,7 +13,7 @@
       "a730"
     ],
     "summary": "Detect UBWC gralloc buffers without the legacy gmsm header newer Qualcomm gralloc no longer writes",
-    "ru": "Распознавание сжатых буферов UBWC на новых версиях Android"
+    "ru": "\u0420\u0430\u0441\u043f\u043e\u0437\u043d\u0430\u0432\u0430\u043d\u0438\u0435 \u0441\u0436\u0430\u0442\u044b\u0445 \u0431\u0443\u0444\u0435\u0440\u043e\u0432 UBWC \u043d\u0430 \u043d\u043e\u0432\u044b\u0445 \u0432\u0435\u0440\u0441\u0438\u044f\u0445 Android"
   },
   {
     "file": "scripts/add_aimapper_gralloc.py",
@@ -21,7 +21,7 @@
       "a730"
     ],
     "summary": "IMapper5 stable-C gralloc backend loaded as an SP-HAL (by Leb-Sun)",
-    "ru": "Поддержка IMapper5 для буферов Android (автор Leb-Sun)"
+    "ru": "\u041f\u043e\u0434\u0434\u0435\u0440\u0436\u043a\u0430 IMapper5 \u0434\u043b\u044f \u0431\u0443\u0444\u0435\u0440\u043e\u0432 Android (\u0430\u0432\u0442\u043e\u0440 Leb-Sun)"
   },
   {
     "file": "scripts/add_ubwc_swapchain_usage.py",
@@ -29,7 +29,7 @@
       "a730"
     ],
     "summary": "Request UBWC-compressed swapchain buffers through the AHB usage answer (by Leb-Sun)",
-    "ru": "Сжатые UBWC-буферы для вывода на экран (автор Leb-Sun)"
+    "ru": "\u0421\u0436\u0430\u0442\u044b\u0435 UBWC-\u0431\u0443\u0444\u0435\u0440\u044b \u0434\u043b\u044f \u0432\u044b\u0432\u043e\u0434\u0430 \u043d\u0430 \u044d\u043a\u0440\u0430\u043d (\u0430\u0432\u0442\u043e\u0440 Leb-Sun)"
   },
   {
     "file": "scripts/android_ndk_compat.py",
@@ -37,7 +37,7 @@
       "a730"
     ],
     "summary": "Android stub and warning adjustments for the NDK clang cross build",
-    "ru": "Совместимость сборки с Android NDK"
+    "ru": "\u0421\u043e\u0432\u043c\u0435\u0441\u0442\u0438\u043c\u043e\u0441\u0442\u044c \u0441\u0431\u043e\u0440\u043a\u0438 \u0441 Android NDK"
   },
   {
     "file": "tu/0003-tu-release-oversized-cs-bos-on-reset.patch",
@@ -45,7 +45,7 @@
       "a730"
     ],
     "summary": "Release oversized command stream BOs on reset instead of keeping bloated buffers in RAM (ARMSX2 Turnip by Brian Degenhardt)",
-    "ru": "Раздутые буферы команд (CS BO) освобождаются при сбросе — меньше лишнего расхода ОЗУ",
+    "ru": "\u0420\u0430\u0437\u0434\u0443\u0442\u044b\u0435 \u0431\u0443\u0444\u0435\u0440\u044b \u043a\u043e\u043c\u0430\u043d\u0434 (CS BO) \u043e\u0441\u0432\u043e\u0431\u043e\u0436\u0434\u0430\u044e\u0442\u0441\u044f \u043f\u0440\u0438 \u0441\u0431\u0440\u043e\u0441\u0435 \u2014 \u043c\u0435\u043d\u044c\u0448\u0435 \u043b\u0438\u0448\u043d\u0435\u0433\u043e \u0440\u0430\u0441\u0445\u043e\u0434\u0430 \u041e\u0417\u0423",
     "added_after": "1.0.9",
     "kind": "perf"
   },
@@ -55,7 +55,7 @@
       "a730"
     ],
     "summary": "Re-emit a draw state from dynamic state when the bound pipeline stops setting it statically (ARMSX2 Turnip by Brian Degenhardt)",
-    "ru": "Состояние отрисовки отправляется заново после статического конвейера, blend constants не обнуляются"
+    "ru": "\u0421\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u043e\u0442\u0440\u0438\u0441\u043e\u0432\u043a\u0438 \u043e\u0442\u043f\u0440\u0430\u0432\u043b\u044f\u0435\u0442\u0441\u044f \u0437\u0430\u043d\u043e\u0432\u043e \u043f\u043e\u0441\u043b\u0435 \u0441\u0442\u0430\u0442\u0438\u0447\u0435\u0441\u043a\u043e\u0433\u043e \u043a\u043e\u043d\u0432\u0435\u0439\u0435\u0440\u0430, blend constants \u043d\u0435 \u043e\u0431\u043d\u0443\u043b\u044f\u044e\u0442\u0441\u044f"
   },
   {
     "file": "tu/0010-tu-early-z-for-safe-depth-direction-without-lrz.patch",
@@ -63,7 +63,7 @@
       "a730"
     ],
     "summary": "Keep Early-Z enabled for safe depth directions when LRZ is disabled, cutting fragment overdraw and GPU power (ARMSX2 Turnip by Brian Degenhardt)",
-    "ru": "Early-Z остаётся включённым при безопасном тесте глубины без LRZ — меньше overdraw и нагрева GPU"
+    "ru": "Early-Z \u043e\u0441\u0442\u0430\u0451\u0442\u0441\u044f \u0432\u043a\u043b\u044e\u0447\u0451\u043d\u043d\u044b\u043c \u043f\u0440\u0438 \u0431\u0435\u0437\u043e\u043f\u0430\u0441\u043d\u043e\u043c \u0442\u0435\u0441\u0442\u0435 \u0433\u043b\u0443\u0431\u0438\u043d\u044b \u0431\u0435\u0437 LRZ \u2014 \u043c\u0435\u043d\u044c\u0448\u0435 overdraw \u0438 \u043d\u0430\u0433\u0440\u0435\u0432\u0430 GPU"
   },
   {
     "file": "tu/0011-tu-cache-memavailable-budget.patch",
@@ -71,7 +71,7 @@
       "a730"
     ],
     "summary": "Cache /proc/meminfo MemAvailable reads for 100 ms to avoid repeated CPU syscalls on memory budget queries (ARMSX2 Turnip by Brian Degenhardt)",
-    "ru": "Кэширование чтения /proc/meminfo (MemAvailable) раз в 100 мс — меньше системных вызовов CPU",
+    "ru": "\u041a\u044d\u0448\u0438\u0440\u043e\u0432\u0430\u043d\u0438\u0435 \u0447\u0442\u0435\u043d\u0438\u044f /proc/meminfo (MemAvailable) \u0440\u0430\u0437 \u0432 100 \u043c\u0441 \u2014 \u043c\u0435\u043d\u044c\u0448\u0435 \u0441\u0438\u0441\u0442\u0435\u043c\u043d\u044b\u0445 \u0432\u044b\u0437\u043e\u0432\u043e\u0432 CPU",
     "added_after": "1.0.9",
     "kind": "perf"
   },
@@ -81,7 +81,7 @@
       "a730"
     ],
     "summary": "Keep an eighth of RAM out of the Vulkan memory budget so Android LMKD does not kill the app (DD-Turnip PR #64)",
-    "ru": "Резерв 1/8 ОЗУ для системы вне бюджета памяти Vulkan (DD-Turnip PR #64) — защита от вылетов LMKD в долгих сессиях",
+    "ru": "\u0420\u0435\u0437\u0435\u0440\u0432 1/8 \u041e\u0417\u0423 \u0434\u043b\u044f \u0441\u0438\u0441\u0442\u0435\u043c\u044b \u0432\u043d\u0435 \u0431\u044e\u0434\u0436\u0435\u0442\u0430 \u043f\u0430\u043c\u044f\u0442\u0438 Vulkan (DD-Turnip PR #64) \u2014 \u0437\u0430\u0449\u0438\u0442\u0430 \u043e\u0442 \u0432\u044b\u043b\u0435\u0442\u043e\u0432 LMKD \u0432 \u0434\u043e\u043b\u0433\u0438\u0445 \u0441\u0435\u0441\u0441\u0438\u044f\u0445",
     "added_after": "1.0.34",
     "kind": "stability"
   },
@@ -91,7 +91,7 @@
       "a730"
     ],
     "summary": "Lock-free userspace KGSL retired timestamp cache (skips redundant fence/timeline ioctls), zero-alloc TLS submit cache, KGSL priority 5 + VK type + PWR_CONSTRAINT",
-    "ru": "Lock-free userspace-кэш завершённых GPU timestamps (убирает лишние ioctl при опросе fence/timeline), zero-alloc vkQueueSubmit, приоритет KGSL 5 и PWR_CONSTRAINT",
+    "ru": "Lock-free userspace-\u043a\u044d\u0448 \u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043d\u043d\u044b\u0445 GPU timestamps (\u0443\u0431\u0438\u0440\u0430\u0435\u0442 \u043b\u0438\u0448\u043d\u0438\u0435 ioctl \u043f\u0440\u0438 \u043e\u043f\u0440\u043e\u0441\u0435 fence/timeline), zero-alloc vkQueueSubmit, \u043f\u0440\u0438\u043e\u0440\u0438\u0442\u0435\u0442 KGSL 5 \u0438 PWR_CONSTRAINT",
     "added_after": "1.0.16",
     "kind": "perf"
   },
@@ -101,7 +101,7 @@
       "a730"
     ],
     "summary": "GMEM autotuner: 15% GMEM/SYSMEM hysteresis, bandwidth 11 -> 10, small-RP threshold 5 -> 3, and 1-in-8 steady-state sampling throttle (~87% fewer ZPASS_DONE & suballoc locks)",
-    "ru": "Автотюнер GMEM: 15% гистерезис GMEM/SYSMEM, множитель 11 → 10, порог малых проходов 5 → 3 и прореживание замеров 1 из 8 кадров после прогрева (-87% лишних ZPASS_DONE и блокировок)",
+    "ru": "\u0410\u0432\u0442\u043e\u0442\u044e\u043d\u0435\u0440 GMEM: 15% \u0433\u0438\u0441\u0442\u0435\u0440\u0435\u0437\u0438\u0441 GMEM/SYSMEM, \u043c\u043d\u043e\u0436\u0438\u0442\u0435\u043b\u044c 11 \u2192 10, \u043f\u043e\u0440\u043e\u0433 \u043c\u0430\u043b\u044b\u0445 \u043f\u0440\u043e\u0445\u043e\u0434\u043e\u0432 5 \u2192 3 \u0438 \u043f\u0440\u043e\u0440\u0435\u0436\u0438\u0432\u0430\u043d\u0438\u0435 \u0437\u0430\u043c\u0435\u0440\u043e\u0432 1 \u0438\u0437 8 \u043a\u0430\u0434\u0440\u043e\u0432 \u043f\u043e\u0441\u043b\u0435 \u043f\u0440\u043e\u0433\u0440\u0435\u0432\u0430 (-87% \u043b\u0438\u0448\u043d\u0438\u0445 ZPASS_DONE \u0438 \u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u043e\u043a)",
     "added_after": "1.0.17",
     "kind": "perf"
   },
@@ -111,7 +111,7 @@
       "a730"
     ],
     "summary": "Share shader constant state across pipelines, shrinking tu_graphics_pipeline 4.2x (11520 -> 2728 B) for faster pipeline creation and lower CPU cache pressure (Mesa MR 47740, not merged upstream)",
-    "ru": "Общее состояние констант шейдеров между пайплайнами: размер tu_graphics_pipeline снижен в 4.2 раза (11.5 → 2.7 КБ), быстрее создание пайплайнов и меньше микрофризов CPU",
+    "ru": "\u041e\u0431\u0449\u0435\u0435 \u0441\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u043a\u043e\u043d\u0441\u0442\u0430\u043d\u0442 \u0448\u0435\u0439\u0434\u0435\u0440\u043e\u0432 \u043c\u0435\u0436\u0434\u0443 \u043f\u0430\u0439\u043f\u043b\u0430\u0439\u043d\u0430\u043c\u0438: \u0440\u0430\u0437\u043c\u0435\u0440 tu_graphics_pipeline \u0441\u043d\u0438\u0436\u0435\u043d \u0432 4.2 \u0440\u0430\u0437\u0430 (11.5 \u2192 2.7 \u041a\u0411), \u0431\u044b\u0441\u0442\u0440\u0435\u0435 \u0441\u043e\u0437\u0434\u0430\u043d\u0438\u0435 \u043f\u0430\u0439\u043f\u043b\u0430\u0439\u043d\u043e\u0432 \u0438 \u043c\u0435\u043d\u044c\u0448\u0435 \u043c\u0438\u043a\u0440\u043e\u0444\u0440\u0438\u0437\u043e\u0432 CPU",
     "added_after": "1.0.10",
     "kind": "perf"
   },
@@ -121,7 +121,7 @@
       "a730"
     ],
     "summary": "Order cached non-coherent memory type before cached-coherent per Vulkan spec (Mesa MR 47732, not merged upstream)",
-    "ru": "Исправлен порядок типов кэшированной памяти Vulkan (патч Qualcomm) для оптимального выбора памяти буферов",
+    "ru": "\u0418\u0441\u043f\u0440\u0430\u0432\u043b\u0435\u043d \u043f\u043e\u0440\u044f\u0434\u043e\u043a \u0442\u0438\u043f\u043e\u0432 \u043a\u044d\u0448\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u043e\u0439 \u043f\u0430\u043c\u044f\u0442\u0438 Vulkan (\u043f\u0430\u0442\u0447 Qualcomm) \u0434\u043b\u044f \u043e\u043f\u0442\u0438\u043c\u0430\u043b\u044c\u043d\u043e\u0433\u043e \u0432\u044b\u0431\u043e\u0440\u0430 \u043f\u0430\u043c\u044f\u0442\u0438 \u0431\u0443\u0444\u0435\u0440\u043e\u0432",
     "added_after": "1.0.10",
     "kind": "perf"
   },
@@ -131,7 +131,7 @@
       "a730"
     ],
     "summary": "A7xx gen1 ir3 workarounds: FS-only descriptor prefetch, QCTDD07073560 early-preamble branch guard, no GPR reuse in alias.tex groups; re-enables early_preamble & scalar_predicates (Mesa MR 45752, not merged upstream)",
-    "ru": "A7xx gen1 (MR !45752): защита early_preamble от ветвлений (QCTDD07073560), предзагрузка дескрипторов только в FS, защита регистров alias.tex — вновь включены аппаратные early_preamble и scalar_predicates",
+    "ru": "A7xx gen1 (MR !45752): \u0437\u0430\u0449\u0438\u0442\u0430 early_preamble \u043e\u0442 \u0432\u0435\u0442\u0432\u043b\u0435\u043d\u0438\u0439 (QCTDD07073560), \u043f\u0440\u0435\u0434\u0437\u0430\u0433\u0440\u0443\u0437\u043a\u0430 \u0434\u0435\u0441\u043a\u0440\u0438\u043f\u0442\u043e\u0440\u043e\u0432 \u0442\u043e\u043b\u044c\u043a\u043e \u0432 FS, \u0437\u0430\u0449\u0438\u0442\u0430 \u0440\u0435\u0433\u0438\u0441\u0442\u0440\u043e\u0432 alias.tex \u2014 \u0432\u043d\u043e\u0432\u044c \u0432\u043a\u043b\u044e\u0447\u0435\u043d\u044b \u0430\u043f\u043f\u0430\u0440\u0430\u0442\u043d\u044b\u0435 early_preamble \u0438 scalar_predicates",
     "added_after": "1.0.13",
     "kind": "perf"
   },
@@ -141,7 +141,7 @@
       "a730"
     ],
     "summary": "Pool of suballocators for pipeline GPU memory with exact trimming to cut memory waste and allocations (Mesa MR 47572, not merged upstream)",
-    "ru": "Пул субаллокаторов GPU-памяти пайплайнов с точной обрезкой размера (MR !47572): меньше расхода памяти и IOCTL при компиляции шейдеров",
+    "ru": "\u041f\u0443\u043b \u0441\u0443\u0431\u0430\u043b\u043b\u043e\u043a\u0430\u0442\u043e\u0440\u043e\u0432 GPU-\u043f\u0430\u043c\u044f\u0442\u0438 \u043f\u0430\u0439\u043f\u043b\u0430\u0439\u043d\u043e\u0432 \u0441 \u0442\u043e\u0447\u043d\u043e\u0439 \u043e\u0431\u0440\u0435\u0437\u043a\u043e\u0439 \u0440\u0430\u0437\u043c\u0435\u0440\u0430 (MR !47572): \u043c\u0435\u043d\u044c\u0448\u0435 \u0440\u0430\u0441\u0445\u043e\u0434\u0430 \u043f\u0430\u043c\u044f\u0442\u0438 \u0438 IOCTL \u043f\u0440\u0438 \u043a\u043e\u043c\u043f\u0438\u043b\u044f\u0446\u0438\u0438 \u0448\u0435\u0439\u0434\u0435\u0440\u043e\u0432",
     "added_after": "1.0.13",
     "kind": "perf"
   },
@@ -151,7 +151,7 @@
       "a730"
     ],
     "summary": "Enable sparseResidencyImage2D on A7xx gen1 (tested on A725/A730v3) without requiring ubwc_all_formats_compatible (Mesa MR 47479, not merged upstream)",
-    "ru": "Включена поддержка sparseResidencyImage2D на Adreno 725/730 (MR !47479)",
+    "ru": "\u0412\u043a\u043b\u044e\u0447\u0435\u043d\u0430 \u043f\u043e\u0434\u0434\u0435\u0440\u0436\u043a\u0430 sparseResidencyImage2D \u043d\u0430 Adreno 725/730 (MR !47479)",
     "added_after": "1.0.13",
     "kind": "render"
   },
@@ -161,7 +161,7 @@
       "a730"
     ],
     "summary": "Skip unnecessary GPU cache flush at the end of dynamic-rendering sysmem passes when there are no resolves (Mesa MR 43714, not merged upstream)",
-    "ru": "Убран лишний сброс кэша GPU в конце sysmem-проходов dynamic rendering, когда нет resolve (MR !43714)",
+    "ru": "\u0423\u0431\u0440\u0430\u043d \u043b\u0438\u0448\u043d\u0438\u0439 \u0441\u0431\u0440\u043e\u0441 \u043a\u044d\u0448\u0430 GPU \u0432 \u043a\u043e\u043d\u0446\u0435 sysmem-\u043f\u0440\u043e\u0445\u043e\u0434\u043e\u0432 dynamic rendering, \u043a\u043e\u0433\u0434\u0430 \u043d\u0435\u0442 resolve (MR !43714)",
     "added_after": "1.0.16",
     "kind": "perf"
   },
@@ -171,7 +171,7 @@
       "a730"
     ],
     "summary": "Preserve hardware LRZ depth culling on sparse MRT render passes instead of disabling LRZ writes (Mesa MR 47371, not merged upstream)",
-    "ru": "Сохранение аппаратного отсечения глубины LRZ на разреженных MRT-проходах: меньше перерисовки пикселей (MR !47371)",
+    "ru": "\u0421\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u0438\u0435 \u0430\u043f\u043f\u0430\u0440\u0430\u0442\u043d\u043e\u0433\u043e \u043e\u0442\u0441\u0435\u0447\u0435\u043d\u0438\u044f \u0433\u043b\u0443\u0431\u0438\u043d\u044b LRZ \u043d\u0430 \u0440\u0430\u0437\u0440\u0435\u0436\u0435\u043d\u043d\u044b\u0445 MRT-\u043f\u0440\u043e\u0445\u043e\u0434\u0430\u0445: \u043c\u0435\u043d\u044c\u0448\u0435 \u043f\u0435\u0440\u0435\u0440\u0438\u0441\u043e\u0432\u043a\u0438 \u043f\u0438\u043a\u0441\u0435\u043b\u0435\u0439 (MR !47371)",
     "added_after": "1.0.16",
     "kind": "perf"
   },
@@ -181,7 +181,7 @@
       "a730"
     ],
     "summary": "64 KiB minimum initial command stream chunk for growable CS + 0/1-wait fast-path in kgsl_syncobj_merge()",
-    "ru": "Стартовый чанк командного буфера 64 КБ (меньше дробления draw calls на IB) + fast-path в kgsl_syncobj_merge() для 0–1 семафоров",
+    "ru": "\u0421\u0442\u0430\u0440\u0442\u043e\u0432\u044b\u0439 \u0447\u0430\u043d\u043a \u043a\u043e\u043c\u0430\u043d\u0434\u043d\u043e\u0433\u043e \u0431\u0443\u0444\u0435\u0440\u0430 64 \u041a\u0411 (\u043c\u0435\u043d\u044c\u0448\u0435 \u0434\u0440\u043e\u0431\u043b\u0435\u043d\u0438\u044f draw calls \u043d\u0430 IB) + fast-path \u0432 kgsl_syncobj_merge() \u0434\u043b\u044f 0\u20131 \u0441\u0435\u043c\u0430\u0444\u043e\u0440\u043e\u0432",
     "added_after": "1.0.17",
     "kind": "perf"
   },
@@ -191,7 +191,7 @@
       "a730"
     ],
     "summary": "Expose a dedicated DEVICE_LOCAL-only memory type for native Vulkan apps",
-    "ru": "Отдельный тип памяти DEVICE_LOCAL-only для нативных Vulkan-приложений (лучше распределение GPU-буферов)",
+    "ru": "\u041e\u0442\u0434\u0435\u043b\u044c\u043d\u044b\u0439 \u0442\u0438\u043f \u043f\u0430\u043c\u044f\u0442\u0438 DEVICE_LOCAL-only \u0434\u043b\u044f \u043d\u0430\u0442\u0438\u0432\u043d\u044b\u0445 Vulkan-\u043f\u0440\u0438\u043b\u043e\u0436\u0435\u043d\u0438\u0439 (\u043b\u0443\u0447\u0448\u0435 \u0440\u0430\u0441\u043f\u0440\u0435\u0434\u0435\u043b\u0435\u043d\u0438\u0435 GPU-\u0431\u0443\u0444\u0435\u0440\u043e\u0432)",
     "added_after": "1.0.17",
     "kind": "perf"
   },
@@ -201,7 +201,7 @@
       "a730"
     ],
     "summary": "Header preparation for serialized retained NIR in pipeline libraries",
-    "ru": "Подготовка заголовков для сжатого хранения retained NIR в библиотеках пайплайнов",
+    "ru": "\u041f\u043e\u0434\u0433\u043e\u0442\u043e\u0432\u043a\u0430 \u0437\u0430\u0433\u043e\u043b\u043e\u0432\u043a\u043e\u0432 \u0434\u043b\u044f \u0441\u0436\u0430\u0442\u043e\u0433\u043e \u0445\u0440\u0430\u043d\u0435\u043d\u0438\u044f retained NIR \u0432 \u0431\u0438\u0431\u043b\u0438\u043e\u0442\u0435\u043a\u0430\u0445 \u043f\u0430\u0439\u043f\u043b\u0430\u0439\u043d\u043e\u0432",
     "added_after": "1.0.17",
     "kind": "perf"
   },
@@ -211,7 +211,7 @@
       "a730"
     ],
     "summary": "Keep retained pipeline-library NIR serialized in RAM to cut memory usage, mmap count and CPU cache misses",
-    "ru": "Сжатое (сериализованное) хранение NIR пайплайн-библиотек в ОЗУ: меньше расход памяти и промахов кэша CPU",
+    "ru": "\u0421\u0436\u0430\u0442\u043e\u0435 (\u0441\u0435\u0440\u0438\u0430\u043b\u0438\u0437\u043e\u0432\u0430\u043d\u043d\u043e\u0435) \u0445\u0440\u0430\u043d\u0435\u043d\u0438\u0435 NIR \u043f\u0430\u0439\u043f\u043b\u0430\u0439\u043d-\u0431\u0438\u0431\u043b\u0438\u043e\u0442\u0435\u043a \u0432 \u041e\u0417\u0423: \u043c\u0435\u043d\u044c\u0448\u0435 \u0440\u0430\u0441\u0445\u043e\u0434 \u043f\u0430\u043c\u044f\u0442\u0438 \u0438 \u043f\u0440\u043e\u043c\u0430\u0445\u043e\u0432 \u043a\u044d\u0448\u0430 CPU",
     "added_after": "1.0.17",
     "kind": "perf"
   },
@@ -221,7 +221,7 @@
       "a730"
     ],
     "summary": "ir3/sched: ignore false-deps in sync checks and stop deferring sy consumers at the 8-producer limit to cut register pressure and spilling (Mesa MR 47680, not merged upstream)",
-    "ru": "Планировщик ir3 (MR !47680): игнорирование ложных зависимостей при синхронизации и снятие лишней отсрочки sy-потребителей — меньше расход регистров и spilling",
+    "ru": "\u041f\u043b\u0430\u043d\u0438\u0440\u043e\u0432\u0449\u0438\u043a ir3 (MR !47680): \u0438\u0433\u043d\u043e\u0440\u0438\u0440\u043e\u0432\u0430\u043d\u0438\u0435 \u043b\u043e\u0436\u043d\u044b\u0445 \u0437\u0430\u0432\u0438\u0441\u0438\u043c\u043e\u0441\u0442\u0435\u0439 \u043f\u0440\u0438 \u0441\u0438\u043d\u0445\u0440\u043e\u043d\u0438\u0437\u0430\u0446\u0438\u0438 \u0438 \u0441\u043d\u044f\u0442\u0438\u0435 \u043b\u0438\u0448\u043d\u0435\u0439 \u043e\u0442\u0441\u0440\u043e\u0447\u043a\u0438 sy-\u043f\u043e\u0442\u0440\u0435\u0431\u0438\u0442\u0435\u043b\u0435\u0439 \u2014 \u043c\u0435\u043d\u044c\u0448\u0435 \u0440\u0430\u0441\u0445\u043e\u0434 \u0440\u0435\u0433\u0438\u0441\u0442\u0440\u043e\u0432 \u0438 spilling",
     "added_after": "1.0.19",
     "kind": "perf"
   },
@@ -231,7 +231,7 @@
       "a730"
     ],
     "summary": "ir3: route uniform read-only SSBO vector loads through ldib (UCHE) instead of saturating TP with isam (Mesa MR 47716, not merged upstream)",
-    "ru": "Оптимизация SSBO (MR !47716): uniform read-only SSBO-чтения идут через более быстрый ldib (кэш UCHE) вместо перегрузки текстурного блока TP (как в закрытом драйвере Qualcomm)",
+    "ru": "\u041e\u043f\u0442\u0438\u043c\u0438\u0437\u0430\u0446\u0438\u044f SSBO (MR !47716): uniform read-only SSBO-\u0447\u0442\u0435\u043d\u0438\u044f \u0438\u0434\u0443\u0442 \u0447\u0435\u0440\u0435\u0437 \u0431\u043e\u043b\u0435\u0435 \u0431\u044b\u0441\u0442\u0440\u044b\u0439 ldib (\u043a\u044d\u0448 UCHE) \u0432\u043c\u0435\u0441\u0442\u043e \u043f\u0435\u0440\u0435\u0433\u0440\u0443\u0437\u043a\u0438 \u0442\u0435\u043a\u0441\u0442\u0443\u0440\u043d\u043e\u0433\u043e \u0431\u043b\u043e\u043a\u0430 TP (\u043a\u0430\u043a \u0432 \u0437\u0430\u043a\u0440\u044b\u0442\u043e\u043c \u0434\u0440\u0430\u0439\u0432\u0435\u0440\u0435 Qualcomm)",
     "added_after": "1.0.19",
     "kind": "perf"
   },
@@ -241,7 +241,7 @@
       "a730"
     ],
     "summary": "ir3: speed up ir3_def_live_after() via binary search on sorted uses for faster shader compilation (Mesa MR 47185, not merged upstream)",
-    "ru": "Ускорение компиляции шейдеров (MR !47185): бинарный поиск в ir3_def_live_after() вместо линейного обхода блоков",
+    "ru": "\u0423\u0441\u043a\u043e\u0440\u0435\u043d\u0438\u0435 \u043a\u043e\u043c\u043f\u0438\u043b\u044f\u0446\u0438\u0438 \u0448\u0435\u0439\u0434\u0435\u0440\u043e\u0432 (MR !47185): \u0431\u0438\u043d\u0430\u0440\u043d\u044b\u0439 \u043f\u043e\u0438\u0441\u043a \u0432 ir3_def_live_after() \u0432\u043c\u0435\u0441\u0442\u043e \u043b\u0438\u043d\u0435\u0439\u043d\u043e\u0433\u043e \u043e\u0431\u0445\u043e\u0434\u0430 \u0431\u043b\u043e\u043a\u043e\u0432",
     "added_after": "1.0.19",
     "kind": "perf"
   },
@@ -251,7 +251,7 @@
       "a730"
     ],
     "summary": "ir3/spill: pack next-use distances to reduce compiler memory footprint during register spilling (Mesa MR 47665, not merged upstream)",
-    "ru": "Компактное хранение next-use дистанций в спиллере ir3 (MR !47665): меньше расход ОЗУ при компиляции тяжёлых шейдеров",
+    "ru": "\u041a\u043e\u043c\u043f\u0430\u043a\u0442\u043d\u043e\u0435 \u0445\u0440\u0430\u043d\u0435\u043d\u0438\u0435 next-use \u0434\u0438\u0441\u0442\u0430\u043d\u0446\u0438\u0439 \u0432 \u0441\u043f\u0438\u043b\u043b\u0435\u0440\u0435 ir3 (MR !47665): \u043c\u0435\u043d\u044c\u0448\u0435 \u0440\u0430\u0441\u0445\u043e\u0434 \u041e\u0417\u0423 \u043f\u0440\u0438 \u043a\u043e\u043c\u043f\u0438\u043b\u044f\u0446\u0438\u0438 \u0442\u044f\u0436\u0451\u043b\u044b\u0445 \u0448\u0435\u0439\u0434\u0435\u0440\u043e\u0432",
     "added_after": "1.0.19",
     "kind": "perf"
   },
@@ -261,7 +261,7 @@
       "a730"
     ],
     "summary": "ir3/preamble: full 2.0x wave128 early-preamble cost scaling for A7xx fragment and compute shaders to hoist more uniform math into hardware SHPS",
-    "ru": "Wave128 Early-Preamble Hoisting (2.0x): точный учёт wave128 во фрагментных и compute-шейдерах A730 — больше uniform-математики выносится в аппаратный early_preamble (SHPS, 100% FP32)",
+    "ru": "Wave128 Early-Preamble Hoisting (2.0x): \u0442\u043e\u0447\u043d\u044b\u0439 \u0443\u0447\u0451\u0442 wave128 \u0432\u043e \u0444\u0440\u0430\u0433\u043c\u0435\u043d\u0442\u043d\u044b\u0445 \u0438 compute-\u0448\u0435\u0439\u0434\u0435\u0440\u0430\u0445 A730 \u2014 \u0431\u043e\u043b\u044c\u0448\u0435 uniform-\u043c\u0430\u0442\u0435\u043c\u0430\u0442\u0438\u043a\u0438 \u0432\u044b\u043d\u043e\u0441\u0438\u0442\u0441\u044f \u0432 \u0430\u043f\u043f\u0430\u0440\u0430\u0442\u043d\u044b\u0439 early_preamble (SHPS, 100% FP32)",
     "added_after": "1.0.19",
     "kind": "perf"
   },
@@ -271,7 +271,7 @@
       "a730"
     ],
     "summary": "ir3/preamble: prevent nir_opt_preamble and descriptor prefetch from hoisting GPR-writing or non-speculatable loads that silently demote early_preamble to late preamble on A7xx (Mesa MR 46556)",
-    "ru": "Защита аппаратного early_preamble на A730 (MR !46556): запрещает выносить в преамбулу SSBO/tex/неспекулятивные чтения, которые молча сбрасывали быстрый early_preamble в медленный late preamble",
+    "ru": "\u0417\u0430\u0449\u0438\u0442\u0430 \u0430\u043f\u043f\u0430\u0440\u0430\u0442\u043d\u043e\u0433\u043e early_preamble \u043d\u0430 A730 (MR !46556): \u0437\u0430\u043f\u0440\u0435\u0449\u0430\u0435\u0442 \u0432\u044b\u043d\u043e\u0441\u0438\u0442\u044c \u0432 \u043f\u0440\u0435\u0430\u043c\u0431\u0443\u043b\u0443 SSBO/tex/\u043d\u0435\u0441\u043f\u0435\u043a\u0443\u043b\u044f\u0442\u0438\u0432\u043d\u044b\u0435 \u0447\u0442\u0435\u043d\u0438\u044f, \u043a\u043e\u0442\u043e\u0440\u044b\u0435 \u043c\u043e\u043b\u0447\u0430 \u0441\u0431\u0440\u0430\u0441\u044b\u0432\u0430\u043b\u0438 \u0431\u044b\u0441\u0442\u0440\u044b\u0439 early_preamble \u0432 \u043c\u0435\u0434\u043b\u0435\u043d\u043d\u044b\u0439 late preamble",
     "added_after": "1.0.23",
     "kind": "perf"
   },
@@ -281,7 +281,7 @@
       "a730"
     ],
     "summary": "ir3: add opt_absneg pass (Igalia) to fold abs/neg into ALU source modifiers across 5.15% of shaders, cutting code size, full registers and (sy) syncs (Mesa MR 37924)",
-    "ru": "Новый проход оптимизатора ir3_opt_absneg (MR !37924, Igalia): вклеивает -x и |x| прямо в модификаторы ALU-инструкций (затрагивает 5.15% шейдеров, меньше размер кода, регистры и (sy)-синхронизации)",
+    "ru": "\u041d\u043e\u0432\u044b\u0439 \u043f\u0440\u043e\u0445\u043e\u0434 \u043e\u043f\u0442\u0438\u043c\u0438\u0437\u0430\u0442\u043e\u0440\u0430 ir3_opt_absneg (MR !37924, Igalia): \u0432\u043a\u043b\u0435\u0438\u0432\u0430\u0435\u0442 -x \u0438 |x| \u043f\u0440\u044f\u043c\u043e \u0432 \u043c\u043e\u0434\u0438\u0444\u0438\u043a\u0430\u0442\u043e\u0440\u044b ALU-\u0438\u043d\u0441\u0442\u0440\u0443\u043a\u0446\u0438\u0439 (\u0437\u0430\u0442\u0440\u0430\u0433\u0438\u0432\u0430\u0435\u0442 5.15% \u0448\u0435\u0439\u0434\u0435\u0440\u043e\u0432, \u043c\u0435\u043d\u044c\u0448\u0435 \u0440\u0430\u0437\u043c\u0435\u0440 \u043a\u043e\u0434\u0430, \u0440\u0435\u0433\u0438\u0441\u0442\u0440\u044b \u0438 (sy)-\u0441\u0438\u043d\u0445\u0440\u043e\u043d\u0438\u0437\u0430\u0446\u0438\u0438)",
     "added_after": "1.0.23",
     "kind": "perf"
   },
@@ -291,7 +291,7 @@
       "a730"
     ],
     "summary": "tu: inline push descriptor set bind, redundant vertex buffer bind elision, and 32 KB draw_cs/sub_cs chunks for high-draw frames",
-    "ru": "Оптимизация CPU-энкодера: прямой bind push-дескрипторов, пропуск повторных bind vertex buffers без изменений и увеличенные чанки draw_cs/sub_cs (32 КБ)",
+    "ru": "\u041e\u043f\u0442\u0438\u043c\u0438\u0437\u0430\u0446\u0438\u044f CPU-\u044d\u043d\u043a\u043e\u0434\u0435\u0440\u0430: \u043f\u0440\u044f\u043c\u043e\u0439 bind push-\u0434\u0435\u0441\u043a\u0440\u0438\u043f\u0442\u043e\u0440\u043e\u0432, \u043f\u0440\u043e\u043f\u0443\u0441\u043a \u043f\u043e\u0432\u0442\u043e\u0440\u043d\u044b\u0445 bind vertex buffers \u0431\u0435\u0437 \u0438\u0437\u043c\u0435\u043d\u0435\u043d\u0438\u0439 \u0438 \u0443\u0432\u0435\u043b\u0438\u0447\u0435\u043d\u043d\u044b\u0435 \u0447\u0430\u043d\u043a\u0438 draw_cs/sub_cs (32 \u041a\u0411)",
     "added_after": "1.0.27",
     "kind": "perf"
   },
@@ -301,7 +301,7 @@
       "a730"
     ],
     "summary": "tu/autotune: remove arbitrary +10% GMEM penalty and halve drawcall overhead on Adreno 7xx (2 MB GMEM)",
-    "ru": "Тюнинг автотюнера GMEM/SYSMEM под 2 МБ GMEM у Adreno 730: убран искусственный штраф +10% для GMEM — меньше трафика LPDDR5 DRAM и нагрева",
+    "ru": "\u0422\u044e\u043d\u0438\u043d\u0433 \u0430\u0432\u0442\u043e\u0442\u044e\u043d\u0435\u0440\u0430 GMEM/SYSMEM \u043f\u043e\u0434 2 \u041c\u0411 GMEM \u0443 Adreno 730: \u0443\u0431\u0440\u0430\u043d \u0438\u0441\u043a\u0443\u0441\u0441\u0442\u0432\u0435\u043d\u043d\u044b\u0439 \u0448\u0442\u0440\u0430\u0444 +10% \u0434\u043b\u044f GMEM \u2014 \u043c\u0435\u043d\u044c\u0448\u0435 \u0442\u0440\u0430\u0444\u0438\u043a\u0430 LPDDR5 DRAM \u0438 \u043d\u0430\u0433\u0440\u0435\u0432\u0430",
     "added_after": "1.0.27",
     "kind": "perf"
   },
@@ -311,8 +311,15 @@
       "a730"
     ],
     "summary": "ir3: extend A7xx FP32 Wave128 register threshold from 12 to 16 vec4s (64 full regs, >= 6 waves/SP)",
-    "ru": "Расширение порога Wave128 на Adreno 730 (до 64 full-регистров / 16 vec4): пограничные FP32-шейдеры BotW и ZeroFG переходят с Wave64 на Wave128 при >= 6 волнах на SP (100% FP32)",
+    "ru": "\u0420\u0430\u0441\u0448\u0438\u0440\u0435\u043d\u0438\u0435 \u043f\u043e\u0440\u043e\u0433\u0430 Wave128 \u043d\u0430 Adreno 730 (\u0434\u043e 64 full-\u0440\u0435\u0433\u0438\u0441\u0442\u0440\u043e\u0432 / 16 vec4): \u043f\u043e\u0433\u0440\u0430\u043d\u0438\u0447\u043d\u044b\u0435 FP32-\u0448\u0435\u0439\u0434\u0435\u0440\u044b BotW \u0438 ZeroFG \u043f\u0435\u0440\u0435\u0445\u043e\u0434\u044f\u0442 \u0441 Wave64 \u043d\u0430 Wave128 \u043f\u0440\u0438 >= 6 \u0432\u043e\u043b\u043d\u0430\u0445 \u043d\u0430 SP (100% FP32)",
     "added_after": "1.0.27",
     "kind": "perf"
+  },
+  {
+    "file": "scripts/tu_pgo_flush.py",
+    "targets": [
+      "a730"
+    ],
+    "note": "Android-safe PGO profile auto-flush hook (only active when -DTU_PGO_GENERATE is set)"
   }
 ]
