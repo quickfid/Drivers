@@ -76,6 +76,16 @@
     "kind": "perf"
   },
   {
+    "file": "tu/0012-tu-budget-leaves-memory-for-the-system.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "Keep an eighth of RAM out of the Vulkan memory budget so Android LMKD does not kill the app (DD-Turnip PR #64)",
+    "ru": "Резерв 1/8 ОЗУ для системы вне бюджета памяти Vulkan (DD-Turnip PR #64) — защита от вылетов LMKD в долгих сессиях",
+    "added_after": "1.0.34",
+    "kind": "stability"
+  },
+  {
     "file": "scripts/kgsl_a730_tuning.py",
     "targets": [
       "a730"

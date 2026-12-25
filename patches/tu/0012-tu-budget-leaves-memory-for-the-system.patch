@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kurt Himebauch <136133082+xXJSONDeruloXx@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 09:20:00 -0500
+Subject: [PATCH] tu: keep an eighth of RAM out of the memory budget
+
+VkPhysicalDeviceMemoryBudgetPropertiesEXT offers an app what it already
+uses plus 90% of the memory that is still available. Memory is shared
+with the system here, and a D3D12 game fills its budget: on an Adreno 830
+with 16 GB, Horizon Zero Dawn grew to 7.6 GB of GPU memory and pushed
+1.2 GB more of the system into swap than with this change.
+
+Leave an eighth of RAM out of what is offered on top of the app's usage.
+The same game stops at 6.0 GB.
+---
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 9f8bfb4..d9110bf 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -2322,6 +2322,17 @@ tu_get_budget_memory(struct tu_physical_device *physical_device, uint64_t heap_u
+       return 0;
+    }
+ 
++   /* Memory is shared with the system, and an app that follows the budget
++    * fills it: keep an eighth of RAM out of what is offered on top of the
++    * app's own usage, so that the rest of the device is not swapped out or
++    * killed for it.
++    */
++   uint64_t total;
++   if (os_get_total_physical_memory(&total)) {
++      const uint64_t reserve = total / 8;
++      available = available > reserve ? available - reserve : 0;
++   }
++
+    return vk_physical_device_heap_budget(available, percent, heap_size,
+                                          heap_used);
+ }
