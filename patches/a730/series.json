@@ -290,8 +290,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu: inline push descriptor set bind, redundant vertex buffer bind elision, and 32 KB draw_cs/sub_cs chunks for high-draw frames",
-    "ru": "Оптимизация CPU-энкодера: прямой bind push-дескрипторов, пропуск повторных bind vertex buffers без изменений и увеличенные чанки draw_cs/sub_cs (32 КБ)",
+    "summary": "tu: CPU encoder v3 (inline push descriptors, VB/HS/DS/GS/fs_params elision, exact tu_emit_draw_state dirty gate, dyn_dirty fast-path, merged CP_SET_DRAW_STATE, inactive const stage skip, lazy FDM patchpoints_ctx, 32 KB CS chunks)",
+    "ru": "Оптимизация CPU-энкодера v3: быстрый bind push-дескрипторов, точный фильтр tu_emit_draw_state (минус ~3000 холостых вызовов/кадр), dyn_dirty fast-path, слияние двойного CP_SET_DRAW_STATE, пропуск пустых HS/DS/GS/fs_params/неактивных стадий и ленивый FDM patchpoints_ctx (0 аллокаций/пасс)",
     "added_after": "1.0.27",
     "kind": "perf"
   },
@@ -354,5 +354,25 @@
     "ru": "4-уровневый приоритет сверхбыстрой памяти констант constfile (вложенные циклы -> циклы -> безусловный код -> if-ветки) для UBO и bufferDeviceAddress — меньше обращений к кэшу UCHE",
     "added_after": "1.0.41",
     "kind": "perf"
+  },
+  {
+    "file": "a730/0017-ir3-umad16-mad32-mr47224.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3: fold umul_16x16 into umad_16x16_ir3 and emit mad32.u16 on A7xx (Mesa MR !47224 patches 01-09: -2.07% instrs, -9.95% register spills across 9.42% of shaders)",
+    "ru": "Упаковка 16x16/32-битной целочисленной арифметики в umad_16x16_ir3 и mad32.u16 (Mesa MR !47224, патчи 01-09): -2.07% инструкций и -9.95% спиллов регистров на 9.42% всех шейдеров",
+    "added_after": "1.0.46",
+    "kind": "perf"
+  },
+  {
+    "file": "scripts/ir3_ubo_subvec4_ldc.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3: opt-in TU_UBO_SUBVEC4_LDC=1 workaround widening divergent indirect sub-vec4 fragment UBO loads to vec4 ldc.offset0.4 on Adreno 7xx (fixes 8-row staircase corruption without overhead when disabled)",
+    "ru": "Опциональный фикс косвенных sub-vec4 чтений UBO во фрагментных шейдерах на Adreno 7xx (TU_UBO_SUBVEC4_LDC=1, по умолчанию выкл): убирает артефакты «8-рядной лесенки» (например, в Pokémon Scarlet/Violet) без лишней нагрузки на остальные игры",
+    "added_after": "1.0.46",
+    "kind": "render"
   }
 ]

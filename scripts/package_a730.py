@@ -9,7 +9,12 @@ from package_bundle import LIBRARY, MESA_URL, adrenotools_meta, fail, flat_licen
 
 PREFIX = 'Turnip-A730-v'
 # Variant: (directory under out/, end of the package name, end of the driver name)
-VARIANTS = {'lto': ('a730-lto', '', ''), 'nolto': ('a730', '-noLTO', ' (no LTO)')}
+VARIANTS = {
+    'lto': ('a730-lto', '', ''),
+    'lto-nopgo': ('a730-lto', '-noPGO', ' (no PGO)'),
+    'nolto': ('a730', '-noLTO', ' (no LTO)'),
+    'nolto-nopgo': ('a730', '-noLTO-noPGO', ' (no LTO, no PGO)'),
+}
 
 
 def mesa_commit():
@@ -24,11 +29,12 @@ def a730_files(version, mesa_version, library, api, licenses, repo, recipe, vari
     commit = mesa_commit()
     meta = adrenotools_meta(f'Turnip A730 v{version}{VARIANTS[variant][2]}',
                             f'Turnip for Adreno 730 (Snapdragon 8/8+ Gen 1), Mesa {mesa_version} ({commit[:10]})', version, api)
-    built = 'with' if variant == 'lto' else 'without'
+    lto_str = 'with' if variant.startswith('lto') else 'without'
+    pgo_str = 'without' if variant.endswith('-nopgo') else 'with'
     notice = f'''{PREFIX}{version}{VARIANTS[variant][1]}
 
 Turnip, the Mesa freedreno Vulkan driver, for Adreno 730, built from Mesa {mesa_version} at {commit}
-with the Turnip A730 patch series (patches/a730/series.json), {built} link-time optimization.
+with the Turnip A730 patch series (patches/a730/series.json), {lto_str} link-time optimization and {pgo_str} PGO.
 
 Source: Mesa at {MESA_URL}/-/tree/{commit}
 and the patches and build scripts at https://github.com/{repo}/tree/{recipe}
