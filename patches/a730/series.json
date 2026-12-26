@@ -354,5 +354,15 @@
     "ru": "4-уровневый приоритет сверхбыстрой памяти констант constfile (вложенные циклы -> циклы -> безусловный код -> if-ветки) для UBO и bufferDeviceAddress — меньше обращений к кэшу UCHE",
     "added_after": "1.0.41",
     "kind": "perf"
+  },
+  {
+    "file": "scripts/ir3_ubo_subvec4_ldc.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3: widen divergent indirect sub-vec4 fragment UBO loads to vec4 ldc.offset0.4 on Adreno 7xx (TU_UBO_SUBVEC4_LDC, fixes 8-row staircase corruption)",
+    "ru": "Фикс косвенных sub-vec4 чтений UBO во фрагментных шейдерах на Adreno 7xx (TU_UBO_SUBVEC4_LDC): расширение до vec4 ldc.offset0.4 убирает артефакты «8-рядной лесенки» (например, на волосах в Pokémon Scarlet/Violet)",
+    "added_after": "1.0.46",
+    "kind": "render"
   }
 ]
