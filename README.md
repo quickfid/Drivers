@@ -1,6 +1,6 @@
 # Turnip A730
 
-👉 **[Download Latest Release — Turnip A730 v1.0.55](https://github.com/quickfid/Drivers/releases/latest)**
+👉 **[Download Latest Release — Turnip A730 v1.0.56](https://github.com/quickfid/Drivers/releases/latest)**
 
 <details open>
 <summary><b>🇷🇺 Русский</b></summary>
@@ -11,10 +11,10 @@ Vulkan-драйвер **Mesa Turnip** на базе **[DD-Turnip](https://github
 
 | Файл | LTO | PGO | Для каких устройств и задач |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.0.55.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — лучший баланс скорости и нагрева *(PGO: BotW + Mario)* |
-| **`Turnip-A730-v1.0.55-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.0.55-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с LTO |
-| **`Turnip-A730-v1.0.55-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами |
+| **`Turnip-A730-v1.0.56.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — лучший баланс скорости и нагрева *(PGO: BotW + Mario)* |
+| **`Turnip-A730-v1.0.56-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.0.56-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с LTO |
+| **`Turnip-A730-v1.0.56-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами |
 
 > Не поддерживаются: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(нет `ARMv8.5-A`)* и **SD 8 Elite** *(Adreno 830)*.
 
@@ -22,7 +22,7 @@ Vulkan-драйвер **Mesa Turnip** на базе **[DD-Turnip](https://github
 
 *POCO F5 Pro (SD 8+ Gen 1 / Adreno 730, Android 15), Peanuts Native, SGSR1, режим полёта, яркость 80%:*
 
-| Игра и метрика | Ранние (`v1.0.6–19`) | Прошлая (`v1.0.45–46`) | **Новая (`v1.0.55`)** |
+| Игра и метрика | Ранние (`v1.0.6–19`) | Прошлая (`v1.0.45–46`) | **Новая (`v1.0.56`)** |
 | :--- | :--- | :--- | :--- |
 | **BotW (30 к/с, 17 мин):** FPS / 1% Low | Скачки и пропуски | `30.2` к/с | **`30.16` / `26.85`** *(6 пропусков за 17 мин)* |
 | **BotW:** GPU / Big-ядра | `22.8–26.8 мс` | `22.1–23.6 мс` / `1996 МГц` | **`22.2–23.8 мс`** / **`1766 МГц (-230 МГц)`** |
@@ -59,10 +59,10 @@ Custom **Mesa Turnip** Vulkan driver based on **[DD-Turnip](https://github.com/D
 
 | File | LTO | PGO | Best For |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.0.55.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best speed/thermal balance *(PGO: BotW + Mario)* |
-| **`Turnip-A730-v1.0.55-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.0.55-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
-| **`Turnip-A730-v1.0.55-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
+| **`Turnip-A730-v1.0.56.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best speed/thermal balance *(PGO: BotW + Mario)* |
+| **`Turnip-A730-v1.0.56-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.0.56-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
+| **`Turnip-A730-v1.0.56-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
 
 > Not supported: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(no `ARMv8.5-A`)* and **SD 8 Elite** *(Adreno 830)*.
 
@@ -70,7 +70,7 @@ Custom **Mesa Turnip** Vulkan driver based on **[DD-Turnip](https://github.com/D
 
 *POCO F5 Pro (SD 8+ Gen 1 / Adreno 730, Android 15), Peanuts Native, SGSR1, Airplane mode, 80% brightness:*
 
-| Game & Metric | Early (`v1.0.6–19`) | Previous (`v1.0.45–46`) | **New (`v1.0.55`)** |
+| Game & Metric | Early (`v1.0.6–19`) | Previous (`v1.0.45–46`) | **New (`v1.0.56`)** |
 | :--- | :--- | :--- | :--- |
 | **BotW (30 fps, 17m):** FPS / 1% Low | Spikes & drops | `30.2` fps | **`30.16` / `26.85`** *(6 drops in 17 min)* |
 | **BotW:** GPU / Big-core clock | `22.8–26.8 ms` | `22.1–23.6 ms` / `1996 MHz` | **`22.2–23.8 ms`** / **`1766 MHz (-230 MHz)`** |
