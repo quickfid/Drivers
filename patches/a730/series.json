@@ -290,8 +290,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu: inline push descriptor set bind, redundant vertex buffer bind elision, and 32 KB draw_cs/sub_cs chunks for high-draw frames",
-    "ru": "Оптимизация CPU-энкодера: прямой bind push-дескрипторов, пропуск повторных bind vertex buffers без изменений и увеличенные чанки draw_cs/sub_cs (32 КБ)",
+    "summary": "tu: inline push descriptor set bind, redundant VB bind & disabled HS/DS/GS draw-state elision, dead SSBO memset removal, 32 KB draw_cs/sub_cs chunks",
+    "ru": "Оптимизация CPU-энкодера v2: прямой bind push-дескрипторов, пропуск повторных VB и пустых HS/DS/GS пакетов в tu_CmdBindPipeline, удаление лишнего memset SSBO и 32 КБ чанки CS",
     "added_after": "1.0.27",
     "kind": "perf"
   },
@@ -350,9 +350,19 @@
     "targets": [
       "a730"
     ],
-    "summary": "ir3: 4-tier loop-first & unconditional-first constfile priority for UBO and global-const loads",
-    "ru": "4-уровневый приоритет сверхбыстрой памяти констант constfile (вложенные циклы -> циклы -> безусловный код -> if-ветки) для UBO и bufferDeviceAddress — меньше обращений к кэшу UCHE",
+    "summary": "ir3: 12-bucket loop-first & static-first constfile priority for UBO and global-const loads",
+    "ru": "Приоритет памяти констант constfile v2 (4 уровня циклов x статика / малые массивы / крупные массивы): горячие 1-vec4 константы не вытесняются большими массивами в кэш UCHE",
     "added_after": "1.0.41",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0017-ir3-umad16-mad32-mr47224.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3: fold umul_16x16 into umad_16x16_ir3 and emit mad32.u16 on A7xx (Mesa MR !47224 patches 01-09: -2.07% instrs, -9.95% register spills across 9.42% of shaders)",
+    "ru": "Упаковка 16x16/32-битной целочисленной арифметики в umad_16x16_ir3 и mad32.u16 (Mesa MR !47224, патчи 01-09): -2.07% инструкций и -9.95% спиллов регистров на 9.42% всех шейдеров",
+    "added_after": "1.0.46",
     "kind": "perf"
   },
   {

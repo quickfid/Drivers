@@ -1,18 +1,26 @@
 #!/usr/bin/env python3
 """
-CPU Encoder Hot-Path Optimization for Adreno 730 / Peanuts Native:
+Universal CPU Encoder Hot-Path Optimization (v2) for Adreno 730:
 1. tu_push_descriptor_set:
    Bypass vk_common_CmdBindDescriptorSets indirect dispatch table and dynamic
-   offset loop on every vkCmdPushDescriptorSet call (~3,500 calls/frame in BotW),
-   and skip GPU suballoc + memcpy on empty writes when layout/va are unchanged.
+   offset loop on every vkCmdPushDescriptorSet call, and skip GPU suballoc +
+   memcpy on empty writes when layout/va are unchanged.
 2. tu_CmdBindVertexBuffers2:
    Skip redundant sub_cs draw-state allocation, VFD_VERTEX_BUFFER register
-   emission, and TU_CMD_DIRTY_VERTEX_BUFFERS when bound base/size are unchanged
-   (~3,650 calls/frame in BotW). Dynamic strides are always updated first.
+   emission, and TU_CMD_DIRTY_VERTEX_BUFFERS when bound base/size are unchanged.
+   Dynamic strides are always updated first.
 3. tu_create_cmd_buffer:
    Increase initial draw_cs (4096 -> 8192 dwords = 32 KB) and sub_cs
-   (2048 -> 8192 dwords = 32 KB) chunks to eliminate mid-frame BO reallocations
-   and suballocator lock contention on 4,000-draw / 3,500-push-descriptor frames.
+   (2048 -> 8192 dwords = 32 KB) chunks to reduce mid-frame BO reallocations
+   and suballocator lock contention on high-draw frames.
+4. tu_CmdBindPipeline / tu6_draw_common:
+   Track active optional shader stages (HS/DS/GS/GS_BINNING) in a 1-byte
+   padding slot of tu_cmd_state (emitted_opt_stages, zero struct growth,
+   zero old-pointer derefs) and skip emitting 4 redundant empty draw states
+   (48 bytes / bind) when neither the previous nor new pipeline uses them.
+5. write_buffer_descriptor_addr (tu_descriptor_set.cc):
+   Skip redundant 128-byte memset(dst, 0, ...) when buffer_info->address != 0,
+   since fdl6_buffer_view_init() already zeroes each descriptor buffer.
 (KGSL submit zero-alloc TLS reuse is already provided by kgsl_a730_tuning.py.)
 """
 from pathlib import Path
@@ -229,21 +237,121 @@ CS_REPLACE = """   tu_cs_init(&cmd_buffer->draw_cs, device, TU_CS_MODE_GROW, 819
    tu_cs_init(&cmd_buffer->draw_epilogue_cs, device, TU_CS_MODE_GROW, 4096, "draw epilogue cs");
    tu_cs_init(&cmd_buffer->sub_cs, device, TU_CS_MODE_SUB_STREAM, 8192, "draw sub cs");"""
 
+HDR_ANCHOR = """   bool pipeline_blend_lrz, pipeline_bandwidth, pipeline_disable_fs;
+   uint32_t pipeline_draw_states;"""
+
+HDR_REPLACE = """   bool pipeline_blend_lrz, pipeline_bandwidth, pipeline_disable_fs;
+   uint8_t emitted_opt_stages;
+   uint32_t pipeline_draw_states;"""
+
+BIND_PIPE_ANCHOR = """   if (!(cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE)) {
+      struct tu_cs *cs = &cmd->draw_cs;
+
+      tu_cs_emit_pkt7(cs, CP_SET_DRAW_STATE, 3 * (10 + util_bitcount(set_state_mask)));
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_PROGRAM_CONFIG, pipeline->program.config_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VS, pipeline->program.vs_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VS_BINNING, pipeline->program.vs_binning_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_HS, pipeline->program.hs_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DS, pipeline->program.ds_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS, pipeline->program.gs_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS_BINNING, pipeline->program.gs_binning_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_FS, pipeline->program.fs_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VPC, pipeline->program.vpc_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_PRIM_MODE_GMEM, pipeline->prim_order.state_gmem);
+
+      u_foreach_bit(i, set_state_mask)
+         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DYNAMIC + i, pipeline->dynamic_state[i]);
+   }"""
+
+BIND_PIPE_REPLACE = """   if (!(cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE)) {
+      struct tu_cs *cs = &cmd->draw_cs;
+
+      const uint8_t new_opt_stages =
+         (pipeline->program.hs_state.size ? 1u : 0u) |
+         (pipeline->program.ds_state.size ? 2u : 0u) |
+         (pipeline->program.gs_state.size ? 4u : 0u) |
+         (pipeline->program.gs_binning_state.size ? 8u : 0u);
+      const uint8_t emit_opt = cmd->state.emitted_opt_stages | new_opt_stages;
+      cmd->state.emitted_opt_stages = new_opt_stages;
+
+      tu_cs_emit_pkt7(cs, CP_SET_DRAW_STATE,
+                      3 * (6 + util_bitcount(emit_opt) + util_bitcount(set_state_mask)));
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_PROGRAM_CONFIG, pipeline->program.config_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VS, pipeline->program.vs_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VS_BINNING, pipeline->program.vs_binning_state);
+      if (emit_opt & 1u)
+         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_HS, pipeline->program.hs_state);
+      if (emit_opt & 2u)
+         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DS, pipeline->program.ds_state);
+      if (emit_opt & 4u)
+         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS, pipeline->program.gs_state);
+      if (emit_opt & 8u)
+         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS_BINNING, pipeline->program.gs_binning_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_FS, pipeline->program.fs_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VPC, pipeline->program.vpc_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_PRIM_MODE_GMEM, pipeline->prim_order.state_gmem);
+
+      u_foreach_bit(i, set_state_mask)
+         tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DYNAMIC + i, pipeline->dynamic_state[i]);
+   }"""
+
+DRAW_COMMON_ANCHOR = """      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_HS, program->hs_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DS, program->ds_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS, program->gs_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS_BINNING, program->gs_binning_state);"""
+
+DRAW_COMMON_REPLACE = """      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_HS, program->hs_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DS, program->ds_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS, program->gs_state);
+      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS_BINNING, program->gs_binning_state);
+      cmd->state.emitted_opt_stages =
+         (program->hs_state.size ? 1u : 0u) |
+         (program->ds_state.size ? 2u : 0u) |
+         (program->gs_state.size ? 4u : 0u) |
+         (program->gs_binning_state.size ? 8u : 0u);"""
+
+DESC_ANCHOR = """   unsigned num_descriptors = 1 +
+      COND(info->props.storage_16bit && !info->props.has_isam_v, 1) +
+      COND(info->props.storage_8bit, 1);
+   memset(dst, 0, num_descriptors * FDL6_TEX_CONST_DWORDS * sizeof(uint32_t));
+
+   if (!buffer_info || buffer_info->address == 0)
+      return;"""
+
+DESC_REPLACE = """   if (!buffer_info || buffer_info->address == 0) {
+      unsigned num_descriptors = 1 +
+         COND(info->props.storage_16bit && !info->props.has_isam_v, 1) +
+         COND(info->props.storage_8bit, 1);
+      memset(dst, 0, num_descriptors * FDL6_TEX_CONST_DWORDS * sizeof(uint32_t));
+      return;
+   }"""
+
+
+def patch_file(path: Path, replacements: list[tuple[str, str, str]]) -> None:
+    text = path.read_text()
+    for old, new, label in replacements:
+        c = text.count(old)
+        if c != 1:
+            raise SystemExit(f"ERROR: {label} in {path}: expected 1 match, found {c}")
+        text = text.replace(old, new, 1)
+        print(f"Patched {label} in {path}")
+    path.write_text(text)
+
 
 def main() -> None:
-    p = Path("src/freedreno/vulkan/tu_cmd_buffer.cc")
-    text = p.read_text()
-    for old, new, label in [
+    patch_file(Path("src/freedreno/vulkan/tu_cmd_buffer.h"), [
+        (HDR_ANCHOR, HDR_REPLACE, "emitted_opt_stages tracking field in tu_cmd_state"),
+    ])
+    patch_file(Path("src/freedreno/vulkan/tu_cmd_buffer.cc"), [
         (CMD_ANCHOR, CMD_REPLACE, "tu_push_descriptor_set inline fast-path"),
         (VB_ANCHOR, VB_REPLACE, "tu_CmdBindVertexBuffers2 redundant-bind elision"),
         (CS_ANCHOR, CS_REPLACE, "larger initial draw_cs/sub_cs chunks (32 KB)"),
-    ]:
-        c = text.count(old)
-        if c != 1:
-            raise SystemExit(f"ERROR: {label} in {p}: expected 1 match, found {c}")
-        text = text.replace(old, new, 1)
-        print(f"Patched {label} in {p}")
-    p.write_text(text)
+        (BIND_PIPE_ANCHOR, BIND_PIPE_REPLACE, "skip redundant disabled HS/DS/GS draw states in tu_CmdBindPipeline"),
+        (DRAW_COMMON_ANCHOR, DRAW_COMMON_REPLACE, "sync emitted_opt_stages in tu6_draw_common"),
+    ])
+    patch_file(Path("src/freedreno/vulkan/tu_descriptor_set.cc"), [
+        (DESC_ANCHOR, DESC_REPLACE, "skip redundant memset before fdl6_buffer_view_init"),
+    ])
 
 
 if __name__ == "__main__":
