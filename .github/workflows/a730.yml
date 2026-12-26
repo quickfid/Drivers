@@ -48,20 +48,33 @@ jobs:
             lto: 0
             pgo: none
             suffix: -noLTO-noPGO
-    if: >-
-      (inputs.pgo_mode || 'all') == 'all' ||
-      (inputs.pgo_mode || 'all') == matrix.pgo ||
-      ((inputs.pgo_mode || 'all') == 'generate' && matrix.pgo == 'use')
     steps:
+      - name: Resolve build matrix filter
+        run: |
+          REQ="${{ inputs.pgo_mode || 'all' }}"
+          MPGO="${{ matrix.pgo }}"
+          if [ "$REQ" = "all" ] || [ "$REQ" = "$MPGO" ]; then
+            echo "SKIP=0" >> "$GITHUB_ENV"
+            echo "EFF_PGO=$MPGO" >> "$GITHUB_ENV"
+          elif [ "$REQ" = "generate" ] && [ "$MPGO" = "use" ]; then
+            echo "SKIP=0" >> "$GITHUB_ENV"
+            echo "EFF_PGO=generate" >> "$GITHUB_ENV"
+          else
+            echo "SKIP=1" >> "$GITHUB_ENV"
+            echo "EFF_PGO=skip" >> "$GITHUB_ENV"
+          fi
       - uses: actions/checkout@v7
+        if: env.SKIP == '0'
         with:
           persist-credentials: false
       - name: Host tools
+        if: env.SKIP == '0'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ninja-build flex bison glslang-tools pkg-config python3-pip
           sudo python3 -m pip install --break-system-packages --quiet 'meson>=1.5' mako pyyaml packaging
       - name: Android NDK r28
+        if: env.SKIP == '0'
         id: ndk
         uses: nttld/setup-ndk@afb4c9964b521afb97c864b7d40b11e6911bd410
         with:
@@ -69,17 +82,10 @@ jobs:
           add-to-path: false
           local-cache: true
       - name: Pinned Mesa
+        if: env.SKIP == '0'
         run: scripts/fetch_mesa.sh mesa "$(cat patches/a730/mesa-commit)"
-      - name: Resolve PGO mode
-        run: |
-          REQ="${{ inputs.pgo_mode || 'all' }}"
-          if [ "$REQ" = "generate" ]; then
-            echo "EFF_PGO=generate" >> "$GITHUB_ENV"
-          else
-            echo "EFF_PGO=${{ matrix.pgo }}" >> "$GITHUB_ENV"
-          fi
       - name: Prepare PGO profile (if EFF_PGO=use)
-        if: env.EFF_PGO == 'use'
+        if: env.SKIP == '0' && env.EFF_PGO == 'use'
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
@@ -101,6 +107,7 @@ jobs:
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" show "$PROFDATA" | head -25
           echo "PGO_PROFILE=$PROFDATA" >> "$GITHUB_ENV"
       - name: Build
+        if: env.SKIP == '0'
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
           LTO: ${{ matrix.lto }}
@@ -109,10 +116,11 @@ jobs:
           set -euo pipefail
           scripts/build_android.sh mesa a730 2>&1 | tee build.log
       - name: Show compile errors
-        if: failure()
+        if: failure() && env.SKIP == '0'
         run: |
           grep -hE 'error:|ERROR:|undefined symbol' build.log | head -20 | while IFS= read -r line; do echo "::error::${line//%/%25}"; done
       - name: Package
+        if: env.SKIP == '0'
         run: |
           set -euo pipefail
           python3 scripts/package_a730.py --version "$VERSION" --mesa-src mesa --variant ${{ matrix.variant }} \
@@ -120,18 +128,20 @@ jobs:
           mkdir package
           unzip -q "dist/Turnip-A730-v$VERSION${{ matrix.suffix }}.zip" -d package
       - uses: actions/upload-artifact@v7
+        if: env.SKIP == '0'
         with:
           name: Turnip-A730-v${{ env.VERSION }}${{ matrix.suffix }}
           path: package/
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
+        if: env.SKIP == '0'
         with:
           name: release-${{ matrix.variant }}
           path: dist/*.zip
           retention-days: 1
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: always() && env.SKIP == '0'
         with:
           name: patch-log-a730-${{ matrix.variant }}
           path: work/a730*/patch.log
