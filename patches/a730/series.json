@@ -290,8 +290,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu: inline push descriptor set bind, redundant VB bind & disabled HS/DS/GS draw-state elision, dead SSBO memset removal, 32 KB draw_cs/sub_cs chunks",
-    "ru": "Оптимизация CPU-энкодера v2: прямой bind push-дескрипторов, пропуск повторных VB и пустых HS/DS/GS пакетов в tu_CmdBindPipeline, удаление лишнего memset SSBO и 32 КБ чанки CS",
+    "summary": "tu: CPU encoder v3 (inline push descriptors, VB/HS/DS/GS/fs_params elision, exact tu_emit_draw_state dirty gate, dyn_dirty fast-path, merged CP_SET_DRAW_STATE, inactive const stage skip, lazy FDM patchpoints_ctx, 32 KB CS chunks)",
+    "ru": "Оптимизация CPU-энкодера v3: быстрый bind push-дескрипторов, точный фильтр tu_emit_draw_state (минус ~3000 холостых вызовов/кадр), dyn_dirty fast-path, слияние двойного CP_SET_DRAW_STATE, пропуск пустых HS/DS/GS/fs_params/неактивных стадий и ленивый FDM patchpoints_ctx (0 аллокаций/пасс)",
     "added_after": "1.0.27",
     "kind": "perf"
   },
