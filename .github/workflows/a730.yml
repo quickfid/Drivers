@@ -63,14 +63,20 @@ jobs:
         run: |
           set -euo pipefail
           PROFDATA="$PWD/turnip.profdata"
-          if [ -f patches/a730/turnip_pgo.profraw.gz ]; then
-            gzip -dc patches/a730/turnip_pgo.profraw.gz > turnip_pgo.profraw
-            "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" merge -output="$PROFDATA" turnip_pgo.profraw
-            "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" show "$PROFDATA" | head -20
-          else
-            echo "ERROR: patches/a730/turnip_pgo.profraw.gz not found"
+          RAW_FILES=()
+          for gz in patches/a730/turnip_pgo*.profraw.gz; do
+            [ -f "$gz" ] || continue
+            raw="$PWD/$(basename "${gz%.gz}")"
+            gzip -dc "$gz" > "$raw"
+            RAW_FILES+=("$raw")
+          done
+          if [ "${#RAW_FILES[@]}" -eq 0 ]; then
+            echo "ERROR: no patches/a730/turnip_pgo*.profraw.gz found"
             exit 1
           fi
+          echo "Merging ${#RAW_FILES[@]} PGO profiles: ${RAW_FILES[*]}"
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" merge -output="$PROFDATA" "${RAW_FILES[@]}"
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" show "$PROFDATA" | head -25
           echo "PGO_PROFILE=$PROFDATA" >> "$GITHUB_ENV"
       - name: Build
         env:
