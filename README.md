@@ -1,128 +1,100 @@
 # Turnip A730
 
-👉 **[Download Latest Release — Turnip A730 v1.0.46](https://github.com/quickfid/Drivers/releases/latest)**
+👉 **[Download Latest Release — Turnip A730 v1.0.55](https://github.com/quickfid/Drivers/releases/latest)**
 
 <details open>
 <summary><b>🇷🇺 Русский</b></summary>
 
-Специализированный Vulkan-драйвер **Mesa Turnip** на базе **[DD-Turnip](https://github.com/Droid-Deck/Drivers)** и актуальной **Mesa `main` (`37685b9c3e`)** для видеочипов **Adreno 730 / 725** (Android 15+).
+Vulkan-драйвер **Mesa Turnip** на базе **[DD-Turnip](https://github.com/Droid-Deck/Drivers)** и **Mesa `main` (`37685b9c3e`)** для **Adreno 730 / 725** (Android 15+). Полная точность графики (**FP32**), упор на стабильные кадры, низкий нагрев и экономию батареи.
 
-Цель сборки — стабильная частота кадров, снижение нагрева и расхода батареи при полном сохранении качества графики (**FP32**).
+### Выбор файла и совместимость
 
-### Какой файл выбрать
-
-| Файл | LTO | PGO | Рекомендация |
+| Файл | LTO | PGO | Для каких устройств и задач |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.0.46.zip`** | Да | Да | **Основной** для Snapdragon 8+ Gen 1, 8 Gen 1, 7+ Gen 2 — высокая производительность при сниженном нагреве |
-| **`Turnip-A730-v1.0.46-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых Adreno 740 / 750 / 735 |
-| **`Turnip-A730-v1.0.46-noLTO.zip`** | Нет | Да | Запасной вариант с PGO на случай редкой несовместимости с LTO |
-| **`Turnip-A730-v1.0.46-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант без LTO и PGO (со всеми патчами) |
+| **`Turnip-A730-v1.0.55.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — лучший баланс скорости и нагрева *(PGO: BotW + Mario)* |
+| **`Turnip-A730-v1.0.55-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.0.55-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с LTO |
+| **`Turnip-A730-v1.0.55-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами |
 
-### Совместимость по процессорам
-
-- **Основные (`v1.0.46.zip`):** Snapdragon **8+ Gen 1** (Adreno 730), **8 Gen 1** (Adreno 730), **7+ Gen 2** (Adreno 725).
-- **Совместимые (`-noPGO.zip`):** Snapdragon **8 Gen 2** (Adreno 740), **8 Gen 3** (Adreno 750), **8s Gen 3** (Adreno 735).
-- **Не поддерживаются:** Snapdragon **888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(нет поддержки инструкций `ARMv8.5-A`)* и **8 Elite** *(Adreno 830)*.
+> Не поддерживаются: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(нет `ARMv8.5-A`)* и **SD 8 Elite** *(Adreno 830)*.
 
 ### Результаты тестов
 
-*POCO F5 Pro (Snapdragon 8+ Gen 1 / Adreno 730, Android 15), Zelda: Breath of the Wild 1.9.0 + DLC, 30 к/с, SGSR1, Peanuts Native (`DM_VK_CHUNK_PASS=200`):*
+*POCO F5 Pro (SD 8+ Gen 1 / Adreno 730, Android 15), Peanuts Native, SGSR1, режим полёта, яркость 80%:*
 
-| Показатель | Начальные (`v1.0.6`–`v1.0.19`) | Промежуточная (`v1.0.35`) | Финальная (`v1.0.46`) |
+| Игра и метрика | Ранние (`v1.0.6–19`) | Прошлая (`v1.0.45–46`) | **Новая (`v1.0.55`)** |
 | :--- | :--- | :--- | :--- |
-| **Стабильность кадров** | Скачки и пропуски | **30.2 к/с** (`33.12 / 33.18 мс`) | **30.2 к/с** (`33.13 / 33.17 мс`), **99.90%** в такт экрану |
-| **Нагрузка GPU (средние / тяжёлые сцены)** | `22.8–25.0` / `25.0–26.8 мс` | `21.4` / `22.8–24.2 мс` | **`20.9–21.8`** / **`22.1–22.4 мс`** |
-| **Процессор (`draws` / `push descriptors`)** | `2.43–2.65` / `1.58–1.62 мс` | `2.15–2.25` / `1.22–1.44 мс` | **`1.80–1.91`** / **`1.00 мс`** |
-| **Питание и нагрев** | `4.5–5.2 Вт` (пики `7 Вт`) | `~4.3 Вт`, без троттлинга | **`~4.0–4.2 Вт`**, АКБ **~39 °C** за 15 мин |
-| **Загрузка кэша шейдеров (2-й запуск)** | `~4–5 с` | `4.2 с` | **`0.4 с`** *(0 ошибок)* |
-| **Качество графики** | FP32 | FP32 | **Полная точность FP32** |
+| **BotW (30 к/с, 17 мин):** FPS / 1% Low | Скачки и пропуски | `30.2` к/с | **`30.16` / `26.85`** *(6 пропусков за 17 мин)* |
+| **BotW:** GPU / Big-ядра | `22.8–26.8 мс` | `22.1–23.6 мс` / `1996 МГц` | **`22.2–23.8 мс`** / **`1766 МГц (-230 МГц)`** |
+| **BotW:** CPU (`draws` / `passes` / `barriers`) | `2.43–2.65 мс` | `876` / `5168` / `1011` т. | **`838 (-4%)`** / **`4499 (-13%)`** / **`406 (-60%)`** |
+| **BotW:** Питание / пик SoC / текстуры | `4.5–5.2 Вт` | `~4.2 Вт` / `0.212 мс/шт` | **`4.26 Вт`**, **SoC `77 °C`** *(17 мин)*, **`0.202 мс/шт`** |
+| **Mario Odyssey (60 к/с, 10 мин):** FPS / дропы | — | `60.2–60.3` / `28–48` дропов | **`60.22` (1% low `49.38`)** / **`19` дропов (-32…60%)** |
+| **Mario Odyssey:** GPU `p50/p90` / `Rec→GPU p90` | — | `8.1–9.4 / 10.2–10.4` / `16.3–17.0 мс` | **`7.8 / 9.5 мс`** / **`15.8 мс (-0.5…1.15 мс)`** |
+| **Mario Odyssey:** Барьеры / питание / пик SoC | — | `0.47–0.49 мкс` | **`0.33 мкс (-33%)`**, **`3.28 Вт`**, **SoC `64 °C`** |
 
-**Главные итоги:**
-- Нагрузка GPU в тяжёлых сценах снижена на **2,5–4,4 мс/кадр** при **99.90%** попаданий в VSync.
-- Ключевые вызовы драйвера на CPU ускорены на **28–37%**, ожидание драйвера игровым потоком — **`0.00 мс`**.
-- Потребление снижено с `4.5–5.2 Вт` до **`~4.0–4.2 Вт`**, температура батареи — **~39 °C** за 15 минут без троттлинга.
-- Повторный прогрев кэша ускорен с `~4–5 с` до **`0.4 с`** (0 ошибок компиляции и 0 разрывов звука).
-
-### Ключевые улучшения
+### Что нового и ключевые улучшения
 
 **Собственные доработки:**
-- **Компиляция и профиль:** Full LTO + `ARMv8.5-A` / `Cortex-A710`, реальное профилирование на устройстве (**PGO**) и разделение частого/редкого кода (`Machine Function Splitting`).
-- **Видеочип Adreno 730 (`ir3`):** адаптивный `Wave128` v2 с исправлением простоя малых compute-шейдеров (`≤ 64` потоков → `Wave64`), вынос общих вычислений в `Early-Preamble` и приоритет быстрой памяти констант для циклов.
-- **CPU, GMEM и KGSL:** ускорение `Push Descriptors` и пропуск повторных `BindVertexBuffers2`, настройка 2 МБ GMEM (гистерезис 15%, прореживание 1/8), кэш меток и ускоренная отправка команд в KGSL.
+- **CPU-энкодер v3 (`tu_cmd_buffer` / `tu_descriptor_set`):** точный dirty-фильтр `tu_emit_draw_state`, `dyn_dirty` fast-path, слияние `CP_SET_DRAW_STATE`, пропуск пустых `HS/DS/GS/fs_params` и неактивных стадий, ленивый FDM `patchpoints_ctx`, быстрый `Push Descriptors` и пропуск повторных `BindVertexBuffers2`.
+- **Сборка и мульти-игровой PGO:** Full LTO (`ARMv8.5-A` / `Cortex-A710`) + чистый линейный профиль PGO (`BotW + Mario Odyssey`, баланс 45%/55%, `0` горячих mismatch) + `Machine Function Splitting`.
+- **Adreno 730 (`ir3` / GMEM / KGSL):** адаптивный `Wave128` v2 (`≤64` compute → `Wave64`), `Early-Preamble`, 4-уровневый приоритет `constfile`, опциональный фикс `TU_UBO_SUBVEC4_LDC=1` *(для артефактов волос в Pokémon S/V, по умолчанию выкл)*, тюнинг 2 МБ GMEM и быстрый KGSL submit.
 
-**Патчи из открытых проектов:**
-- **[DD-Turnip](https://github.com/Droid-Deck/Drivers) и Leb-Sun:** резерв 1/8 ОЗУ (`PR #64`), `IMapper5` + `UBWC swapchain` на Android 15, сжатый `retained NIR`.
-- **ARMSX2 Turnip (Brian Degenhardt):** `Early-Z` без `LRZ`, кэш `/proc/meminfo`, очистка раздутых CS BO, фикс восстановления `draw state`.
-- **[faux123](https://github.com/faux123/turnip-faux123-driver) (`v1.3.1`):** отключение преамбулы вершинных шейдеров (как в драйвере Qualcomm).
-- **Mesa Merge Requests:** `MR !47708` (7 новых классов аппаратного сжатия UBWC), `!45752`, `!46556`, `!47680`, `!47716`, `!37924`, `!47185`, `!47665`, `!47740`, `!47572`, `!43714`, `!47371`, `!47732`, `!47479`.
+**Взятые патчи:**
+- **Mesa MRs:** **`!47224`** (`umad16 / mad32.u16` — `-2.07%` инструкций и `-9.95%` спиллов), **`!47708`** (7 классов UBWC), `!45752`, `!46556`, `!47680`, `!47716`, `!37924`, `!47185`, `!47665`, `!47740`, `!47572`, `!43714`, `!47371`, `!47732`, `!47479`.
+- **Сообщество:** [DD-Turnip](https://github.com/Droid-Deck/Drivers) & Leb-Sun (`PR #64`, `IMapper5` + `UBWC swapchain`, сжатый NIR), ARMSX2 Turnip (`Early-Z`, кэш `/proc/meminfo`, очистка CS BO), [faux123](https://github.com/faux123/turnip-faux123-driver) (пропуск VS-преамбулы).
 
 ### Установка (Peanuts Native)
-
-1. Скачайте нужный `.zip` (распаковывать не нужно) и выберите его в **Settings → Graphics → GPU driver → From a file**.
-2. Для *Zelda: BotW* (30 к/с) рекомендуется добавить в **Extra environment**: `DM_VK_CHUNK_PASS=200`.
-3. Первый запуск пересоберёт кэш шейдеров — оценивайте плавность и нагрев со второго запуска.
+1. Скачайте `.zip` (не распаковывая) → **Settings → Graphics → GPU driver → From a file**.
+2. Для *BotW* (30 к/с) полезно добавить в **Extra environment**: `DM_VK_CHUNK_PASS=200`. Для *Pokémon S/V* (фикс лесенок): `TU_UBO_SUBVEC4_LDC=1`.
+3. Оценивайте плавность со 2-го запуска (после пересборки кэша шейдеров).
 
 </details>
 
 <details>
 <summary><b>🇬🇧 English</b></summary>
 
-Custom **Mesa Turnip** Vulkan driver based on **[DD-Turnip](https://github.com/Droid-Deck/Drivers)** and latest **Mesa `main` (`37685b9c3e`)**, tailored for **Adreno 730 / 725** (Android 15+).
+Custom **Mesa Turnip** Vulkan driver based on **[DD-Turnip](https://github.com/Droid-Deck/Drivers)** and **Mesa `main` (`37685b9c3e`)** for **Adreno 730 / 725** (Android 15+). Full **FP32** visual accuracy, tuned for flat frametimes, lower thermals, and battery efficiency.
 
-Goal: flat frametimes, lower heat and battery draw, with **100% full FP32 visual accuracy** and zero compromises.
-
-### Which File to Download
+### File Selection & Compatibility
 
 | File | LTO | PGO | Best For |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.0.46.zip`** | Yes | Yes | **Primary build** for Snapdragon 8+ Gen 1, 8 Gen 1, 7+ Gen 2 — high performance with lower heat |
-| **`Turnip-A730-v1.0.46-noPGO.zip`** | Yes | No | **Universal build** for any game/emulator and compatible Adreno 740 / 750 / 735 devices |
-| **`Turnip-A730-v1.0.46-noLTO.zip`** | No | Yes | Fallback build with PGO if a specific game dislikes Full LTO |
-| **`Turnip-A730-v1.0.46-noLTO-noPGO.zip`** | No | No | Clean fallback build without LTO or PGO (all driver patches included) |
+| **`Turnip-A730-v1.0.55.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best speed/thermal balance *(PGO: BotW + Mario)* |
+| **`Turnip-A730-v1.0.55-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.0.55-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
+| **`Turnip-A730-v1.0.55-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
 
-### SoC Compatibility
-
-- **Primary (`v1.0.46.zip`):** Snapdragon **8+ Gen 1** (Adreno 730), **8 Gen 1** (Adreno 730), **7+ Gen 2** (Adreno 725).
-- **Compatible (`-noPGO.zip`):** Snapdragon **8 Gen 2** (Adreno 740), **8 Gen 3** (Adreno 750), **8s Gen 3** (Adreno 735).
-- **Not supported:** Snapdragon **888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(lacks `ARMv8.5-A` ISA)* and **8 Elite** *(Adreno 830)*.
+> Not supported: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(no `ARMv8.5-A`)* and **SD 8 Elite** *(Adreno 830)*.
 
 ### Benchmark Results
 
-*POCO F5 Pro (Snapdragon 8+ Gen 1 / Adreno 730, Android 15), Zelda: Breath of the Wild 1.9.0 + DLC, 30 fps cap, SGSR1, Peanuts Native (`DM_VK_CHUNK_PASS=200`):*
+*POCO F5 Pro (SD 8+ Gen 1 / Adreno 730, Android 15), Peanuts Native, SGSR1, Airplane mode, 80% brightness:*
 
-| Metric | Early Builds (`v1.0.6`–`v1.0.19`) | Intermediate (`v1.0.35`) | Final (`v1.0.46`) |
+| Game & Metric | Early (`v1.0.6–19`) | Previous (`v1.0.45–46`) | **New (`v1.0.55`)** |
 | :--- | :--- | :--- | :--- |
-| **Frametime stability** | Spikes & frame drops | **30.2 fps** (`33.12 / 33.18 ms`) | **30.2 fps** (`33.13 / 33.17 ms`), **99.90%** on VSync grid |
-| **GPU busy (medium / heavy scenes)** | `22.8–25.0` / `25.0–26.8 ms` | `21.4` / `22.8–24.2 ms` | **`20.9–21.8`** / **`22.1–22.4 ms`** |
-| **CPU hot calls (`draws` / `push descriptors`)** | `2.43–2.65` / `1.58–1.62 ms` | `2.15–2.25` / `1.22–1.44 ms` | **`1.80–1.91`** / **`1.00 ms`** |
-| **Power & thermals** | `4.5–5.2 W` (`7 W` peaks) | `~4.3 W`, no throttling | **`~4.0–4.2 W`**, battery **~39 °C** over 15 min |
-| **Shader cache warm-up (2nd launch)** | `~4–5 s` | `4.2 s` | **`0.4 s`** *(0 failed pipelines)* |
-| **Visual quality** | Full FP32 | Full FP32 | **100% Full FP32** |
-
-**Key Highlights:**
-- **2.5–4.4 ms lower GPU busy** in heavy scenes, with **99.90%** of frames landing on the VSync grid.
-- **28–37% faster CPU driver hot calls**, with **`0.00 ms`** game wait on the replay worker.
-- Power reduced from `4.5–5.2 W` to **`~4.0–4.2 W`**, battery stays around **~39 °C** over 15 min with zero throttling.
-- Warm shader prewarm cut from `~4–5 s` to **`0.4 s`** (0 failed pipelines, 0 audio underruns).
+| **BotW (30 fps, 17m):** FPS / 1% Low | Spikes & drops | `30.2` fps | **`30.16` / `26.85`** *(6 drops in 17 min)* |
+| **BotW:** GPU / Big-core clock | `22.8–26.8 ms` | `22.1–23.6 ms` / `1996 MHz` | **`22.2–23.8 ms`** / **`1766 MHz (-230 MHz)`** |
+| **BotW:** CPU (`draws` / `passes` / `barriers`) | `2.43–2.65 ms` | `876` / `5168` / `1011` cyc | **`838 (-4%)`** / **`4499 (-13%)`** / **`406 (-60%)`** |
+| **BotW:** Power / SoC peak / new images | `4.5–5.2 W` | `~4.2 W` / `0.212 ms/img` | **`4.26 W`**, **SoC `77 °C`** *(17 min)*, **`0.202 ms/img`** |
+| **Mario Odyssey (60 fps, 10m):** FPS / drops | — | `60.2–60.3` / `28–48` drops | **`60.22` (1% low `49.38`)** / **`19` drops (-32–60%)** |
+| **Mario Odyssey:** GPU `p50/p90` / `Rec→GPU p90` | — | `8.1–9.4 / 10.2–10.4` / `16.3–17.0 ms` | **`7.8 / 9.5 ms`** / **`15.8 ms (-0.5–1.15 ms)`** |
+| **Mario Odyssey:** Barriers / power / SoC peak | — | `0.47–0.49 us` | **`0.33 us (-33%)`**, **`3.28 W`**, **SoC `64 °C`** |
 
 ### Key Improvements
 
 **Original Work:**
-- **Compiler & Layout:** Full LTO + `ARMv8.5-A` / `Cortex-A710` tuning, real on-device **LLVM IR PGO**, and `Machine Function Splitting`.
-- **Adreno 730 GPU (`ir3`):** Adaptive `Wave128` v2 with small compute workgroup fix (`≤ 64` threads → `Wave64`), boosted `Early-Preamble`, and 4-tier loop-first `constfile` priority.
-- **CPU, GMEM & KGSL:** Fast `Push Descriptors`, redundant `BindVertexBuffers2` skip, 2 MB GMEM autotune (15% hysteresis, 1/8 sampling), lock-free KGSL timestamp cache & zero-alloc submits.
+- **CPU Encoder v3 (`tu_cmd_buffer` / `tu_descriptor_set`):** Exact `tu_emit_draw_state` dirty mask, `dyn_dirty` fast-path, merged `CP_SET_DRAW_STATE`, empty `HS/DS/GS/fs_params` & inactive stage skip, lazy FDM `patchpoints_ctx`, fast `Push Descriptors`, redundant `BindVertexBuffers2` elision.
+- **Compiler & Multi-Game PGO:** Full LTO (`ARMv8.5-A` / `Cortex-A710`) + clean linear PGO (`BotW + Mario Odyssey`, 45%/55% balanced, `0` hot mismatches) + `Machine Function Splitting`.
+- **Adreno 730 (`ir3` / GMEM / KGSL):** Adaptive `Wave128` v2 (`≤64` compute → `Wave64`), `Early-Preamble`, 4-tier loop-first `constfile`, opt-in `TU_UBO_SUBVEC4_LDC=1` *(Pokémon S/V hair staircase fix, default off)*, 2 MB GMEM autotune, fast KGSL submits.
 
 **Upstream & Community Patches:**
-- **[DD-Turnip](https://github.com/Droid-Deck/Drivers) & Leb-Sun:** 1/8 RAM system reserve (`PR #64`), `IMapper5` + Android 15 `UBWC swapchain`, compressed `retained NIR`.
-- **ARMSX2 Turnip (Brian Degenhardt):** `Early-Z` without `LRZ`, `/proc/meminfo` cache, oversized CS BO cleanup, static pipeline `draw state` fix.
-- **[faux123](https://github.com/faux123/turnip-faux123-driver) (`v1.3.1`):** Skip Vertex Shader preamble (matching Qualcomm's driver).
-- **Mesa Merge Requests:** `MR !47708` (7 missing UBWC format classes), `!45752`, `!46556`, `!47680`, `!47716`, `!37924`, `!47185`, `!47665`, `!47740`, `!47572`, `!43714`, `!47371`, `!47732`, `!47479`.
+- **Mesa MRs:** **`!47224`** (`umad16 / mad32.u16` — `-2.07%` instrs & `-9.95%` register spills), **`!47708`** (7 UBWC format classes), `!45752`, `!46556`, `!47680`, `!47716`, `!37924`, `!47185`, `!47665`, `!47740`, `!47572`, `!43714`, `!47371`, `!47732`, `!47479`.
+- **Community:** [DD-Turnip](https://github.com/Droid-Deck/Drivers) & Leb-Sun (`PR #64`, `IMapper5` + `UBWC swapchain`, compressed NIR), ARMSX2 Turnip (`Early-Z`, `/proc/meminfo` cache, CS BO trim), [faux123](https://github.com/faux123/turnip-faux123-driver) (skip VS preamble).
 
 ### Installation (Peanuts Native)
-
-1. Download the `.zip` (do not extract) and select it under **Settings → Graphics → GPU driver → From a file**.
-2. For *Zelda: BotW* (30 fps), adding `DM_VK_CHUNK_PASS=200` to **Extra environment** is recommended.
-3. The first launch rebuilds the shader cache — evaluate smoothness and thermals from the second launch onward.
+1. Download the `.zip` (do not extract) → **Settings → Graphics → GPU driver → From a file**.
+2. For *BotW* (30 fps), `DM_VK_CHUNK_PASS=200` in **Extra environment** is recommended. For *Pokémon S/V* staircase fix: `TU_UBO_SUBVEC4_LDC=1`.
+3. Evaluate performance from the 2nd launch onward (after shader cache rebuild).
 
 </details>
 

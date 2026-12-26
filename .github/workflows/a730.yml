@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish a GitHub pre-release (main only)
+        description: Publish a GitHub release (main only)
         type: boolean
         default: true
       pgo_mode:
-        description: PGO mode (none, generate, use)
+        description: PGO mode (all, use, none, generate)
         type: string
-        default: use
+        default: all
   pull_request:
     paths:
       - '.github/workflows/a730.yml'
@@ -34,10 +34,24 @@ jobs:
         include:
           - variant: lto
             lto: 1
+            pgo: use
             suffix: ''
+          - variant: lto-nopgo
+            lto: 1
+            pgo: none
+            suffix: -noPGO
           - variant: nolto
             lto: 0
+            pgo: use
             suffix: -noLTO
+          - variant: nolto-nopgo
+            lto: 0
+            pgo: none
+            suffix: -noLTO-noPGO
+    if: >-
+      (inputs.pgo_mode || 'all') == 'all' ||
+      (inputs.pgo_mode || 'all') == matrix.pgo ||
+      ((inputs.pgo_mode || 'all') == 'generate' && matrix.pgo == 'use')
     steps:
       - uses: actions/checkout@v7
         with:
@@ -56,27 +70,41 @@ jobs:
           local-cache: true
       - name: Pinned Mesa
         run: scripts/fetch_mesa.sh mesa "$(cat patches/a730/mesa-commit)"
-      - name: Prepare PGO profile (if pgo_mode=use)
-        if: ${{ (inputs.pgo_mode || 'use') == 'use' }}
+      - name: Resolve PGO mode
+        run: |
+          REQ="${{ inputs.pgo_mode || 'all' }}"
+          if [ "$REQ" = "generate" ]; then
+            echo "EFF_PGO=generate" >> "$GITHUB_ENV"
+          else
+            echo "EFF_PGO=${{ matrix.pgo }}" >> "$GITHUB_ENV"
+          fi
+      - name: Prepare PGO profile (if EFF_PGO=use)
+        if: env.EFF_PGO == 'use'
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
           set -euo pipefail
           PROFDATA="$PWD/turnip.profdata"
-          if [ -f patches/a730/turnip_pgo.profraw.gz ]; then
-            gzip -dc patches/a730/turnip_pgo.profraw.gz > turnip_pgo.profraw
-            "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" merge -output="$PROFDATA" turnip_pgo.profraw
-            "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" show "$PROFDATA" | head -20
-          else
-            echo "ERROR: patches/a730/turnip_pgo.profraw.gz not found"
+          RAW_FILES=()
+          for gz in patches/a730/turnip_pgo*.profraw.gz; do
+            [ -f "$gz" ] || continue
+            raw="$PWD/$(basename "${gz%.gz}")"
+            gzip -dc "$gz" > "$raw"
+            RAW_FILES+=("$raw")
+          done
+          if [ "${#RAW_FILES[@]}" -eq 0 ]; then
+            echo "ERROR: no patches/a730/turnip_pgo*.profraw.gz found"
             exit 1
           fi
+          echo "Merging ${#RAW_FILES[@]} PGO profiles: ${RAW_FILES[*]}"
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" merge -output="$PROFDATA" "${RAW_FILES[@]}"
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-profdata" show "$PROFDATA" | head -25
           echo "PGO_PROFILE=$PROFDATA" >> "$GITHUB_ENV"
       - name: Build
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
           LTO: ${{ matrix.lto }}
-          PGO_MODE: ${{ inputs.pgo_mode || 'use' }}
+          PGO_MODE: ${{ env.EFF_PGO }}
         run: |
           set -euo pipefail
           scripts/build_android.sh mesa a730 2>&1 | tee build.log
@@ -89,7 +117,6 @@ jobs:
           set -euo pipefail
           python3 scripts/package_a730.py --version "$VERSION" --mesa-src mesa --variant ${{ matrix.variant }} \
             --repo "$GITHUB_REPOSITORY" --recipe "$(git rev-parse HEAD)"
-          # The artifact GitHub serves is itself a zip: upload the files, not the zip, so the download installs as is.
           mkdir package
           unzip -q "dist/Turnip-A730-v$VERSION${{ matrix.suffix }}.zip" -d package
       - uses: actions/upload-artifact@v7
@@ -132,7 +159,7 @@ jobs:
           python3 scripts/a730_notes.py --version "$VERSION" > notes.md
           cat notes.md >> "$GITHUB_STEP_SUMMARY"
           cd dist
-          test "$(ls ./*.zip | wc -l)" = 2
+          test "$(ls ./*.zip | wc -l)" -ge 2
           for zip in *.zip; do sha256sum "$zip" | tee "$zip.sha256"; done
       - name: Publish
         if: env.PUBLISH == 'true'
