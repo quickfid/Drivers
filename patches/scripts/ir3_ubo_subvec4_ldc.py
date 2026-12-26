@@ -3,7 +3,8 @@ from mesa_edit import replace
 # Adreno 7xx divergent indirect sub-vec4 fragment UBO fix (TU_UBO_SUBVEC4_LDC).
 # Widens divergent indirect sub-vec4 32-bit fragment-shader UBO loads to full
 # vec4 ldc.offset0.4 to prevent 8-row staircase corruption on Adreno 7xx
-# (e.g. hair edges in Pokemon Scarlet/Violet). Default on; set TU_UBO_SUBVEC4_LDC=0 to disable.
+# (e.g. hair edges in Pokemon Scarlet/Violet). Opt-in (default off) to avoid extra vec4
+# fragment register pressure in unaffected games; set TU_UBO_SUBVEC4_LDC=1 to enable.
 replace(
     'src/freedreno/ir3/ir3_compiler_nir.c',
     """   unsigned ncomp = intr->num_components;
@@ -32,7 +33,7 @@ replace(
     """   static int ubo_subvec4_ldc_opt = -1;
    if (unlikely(ubo_subvec4_ldc_opt < 0)) {
       const char *env = getenv("TU_UBO_SUBVEC4_LDC");
-      ubo_subvec4_ldc_opt = (!env || strcmp(env, "0") != 0) ? 1 : 0;
+      ubo_subvec4_ldc_opt = (env && strcmp(env, "1") == 0) ? 1 : 0;
    }
 
    unsigned ncomp = intr->num_components;

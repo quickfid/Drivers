@@ -350,8 +350,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "ir3: 12-bucket loop-first & static-first constfile priority for UBO and global-const loads",
-    "ru": "Приоритет памяти констант constfile v2 (4 уровня циклов x статика / малые массивы / крупные массивы): горячие 1-vec4 константы не вытесняются большими массивами в кэш UCHE",
+    "summary": "ir3: 4-tier loop-first & unconditional-first constfile priority for UBO and global-const loads",
+    "ru": "4-уровневый приоритет сверхбыстрой памяти констант constfile (вложенные циклы -> циклы -> безусловный код -> if-ветки) для UBO и bufferDeviceAddress — меньше обращений к кэшу UCHE",
     "added_after": "1.0.41",
     "kind": "perf"
   },
@@ -370,8 +370,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "ir3: widen divergent indirect sub-vec4 fragment UBO loads to vec4 ldc.offset0.4 on Adreno 7xx (TU_UBO_SUBVEC4_LDC, fixes 8-row staircase corruption)",
-    "ru": "Фикс косвенных sub-vec4 чтений UBO во фрагментных шейдерах на Adreno 7xx (TU_UBO_SUBVEC4_LDC): расширение до vec4 ldc.offset0.4 убирает артефакты «8-рядной лесенки» (например, на волосах в Pokémon Scarlet/Violet)",
+    "summary": "ir3: opt-in TU_UBO_SUBVEC4_LDC=1 workaround widening divergent indirect sub-vec4 fragment UBO loads to vec4 ldc.offset0.4 on Adreno 7xx (fixes 8-row staircase corruption without overhead when disabled)",
+    "ru": "Опциональный фикс косвенных sub-vec4 чтений UBO во фрагментных шейдерах на Adreno 7xx (TU_UBO_SUBVEC4_LDC=1, по умолчанию выкл): убирает артефакты «8-рядной лесенки» (например, в Pokémon Scarlet/Violet) без лишней нагрузки на остальные игры",
     "added_after": "1.0.46",
     "kind": "render"
   }
