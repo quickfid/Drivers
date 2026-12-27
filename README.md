@@ -60,27 +60,37 @@ Vulkan-драйвер **Mesa Turnip** на базе **[DD-Turnip](https://github
 | **Среднее потребление** | — | **`3.28 Вт`** *(~6 ч от заряда)* |
 | **Пиковая температура SoC** | — | **`64 °C`** *(0% троттлинга)* |
 
-### Подробный список доработок
+### Собственные доработки
 
-**1. CPU-энкодер, рендер-пассы и сброс команд (`tu_cmd_buffer` / `tu_descriptor_set`):**
-- **Новое в `v1.0.60` — ленивые input-аттачменты dynamic rendering:** `vkCmdBeginRendering` больше не строит и не отправляет впустую таблицы `GMEM` + `SYSMEM` input-аттачментов на каждом рендер-пассе (~774 лишних сборки и ~200 КБ патчинга/кадр в *BotW*), а формирует их только если фрагментный шейдер реально читает input attachment (`__attribute__((noinline))` хелпер сохраняет 100% PGO-профиля `tu6_draw_common`). Полная поддержка классического `VkRenderPass`, `custom_resolve`, secondary CB и `resuming`.
-- **Новое в `v1.0.60` — zero-realloc `push_set` и условный мьютекс `vis_stream`:** в `tu_reset_cmd_buffer` буфер `push_set.mapped_ptr` переиспользуется между кадрами без лишних `vk_free` + `vk_realloc` (с уважением к флагу `RELEASE_RESOURCES_BIT`), а глобальный `vis_stream_suballocator_mtx` не захватывается при пустом массиве `vis_stream_cs_bos` (~55 лишних аллокаций и ~55 блокировок/кадр в *BotW*).
-- **CPU-энкодер v3:** точный dirty-фильтр `tu_emit_draw_state` (минус ~3000 холостых вызовов/кадр), `dyn_dirty` fast-path, слияние двойного `CP_SET_DRAW_STATE`, пропуск пустых `HS/DS/GS/fs_params` и неактивных стадий констант, ленивый FDM `patchpoints_ctx` (0 аллокаций/пасс), ускоренный `Push Descriptors` и пропуск повторных `BindVertexBuffers2`.
+- **CPU-энкодер, рендер-пассы и сброс команд (`tu_cmd_buffer` / `tu_descriptor_set`):**
+  - *Новое в `v1.0.60`:* ленивые input-аттачменты dynamic rendering (убирает ~774 лишние сборки таблиц и ~200 КБ патчинга/кадр в *BotW*, с PGO-безопасным `__attribute__((noinline))` хелпером; полная поддержка `VkRenderPass`, `custom_resolve`, secondary CB и `resuming`).
+  - *Новое в `v1.0.60`:* zero-realloc переиспользование `push_set.mapped_ptr` (минус ~55 пар `vk_free`/`vk_realloc` за кадр с соблюдением `RELEASE_RESOURCES_BIT`) и условный захват глобального мьютекса `vis_stream_suballocator_mtx` (минус ~55 блокировок/кадр).
+  - CPU-энкодер v3: точный dirty-фильтр `tu_emit_draw_state` (минус ~3000 холостых вызовов/кадр), `dyn_dirty` fast-path, слияние двойного `CP_SET_DRAW_STATE`, пропуск пустых `HS/DS/GS/fs_params` и неактивных стадий констант, ленивый FDM `patchpoints_ctx` (0 аллокаций/пасс), ускоренный `Push Descriptors`, пропуск повторных `BindVertexBuffers2`.
+- **Компилятор `ir3` и GPU Adreno 730:**
+  - Адаптивный `Wave128` v2 (`≤64` compute → `Wave64` + скоринг по `SHPS`-преамбуле, дивергенции, `EFU` и `OPC_KILL`, 100% FP32).
+  - Полное 2.0x масштабирование `Wave128` для `Early-Preamble` (`SHPS`) + 4-уровневый приоритет `constfile` (*вложенные циклы → циклы → безусловный код → ветки*).
+  - Опциональный фикс `TU_UBO_SUBVEC4_LDC=1` *(по умолчанию выкл; исправляет артефакты «8-рядной лесенки» на волосах в Pokémon S/V без нагрузки на остальные игры)*.
+- **KGSL и 2 МБ GMEM:**
+  - Lock-free userspace-кэш завершённых GPU timestamps (убирает лишние `ioctl` при опросе fence/timeline), zero-alloc TLS `vkQueueSubmit`, 0/1-wait fast-path в `kgsl_syncobj_merge`, приоритет KGSL 5 + `PWR_CONSTRAINT`, стартовый чанк CS 64 КБ.
+  - Тюнинг автотюнера под 2 МБ GMEM Adreno 730: убран искусственный штраф `+10%` на GMEM, добавлен 15% гистерезис GMEM/SYSMEM и прореживание замеров 1 из 8 кадров (`-87%` лишних `ZPASS_DONE` и блокировок).
+- **Сборка и профилирование:**
+  - Full LTO (`ARMv8.5-A` / `Cortex-A710`) + `Machine Function Splitting` + чистый линейный мульти-игровой PGO (*BotW* 45% + *Mario Odyssey* 55%, `0` горячих mismatch) и безопасный Android-хук сброса профиля.
 
-**2. Компилятор `ir3` и GPU Adreno 730:**
-- **Адаптивный `Wave128` v2:** малые compute-группы (`≤64` потоков) автоматически идут в `Wave64`, а для фрагментных и compute-шейдеров используется скоринг по `SHPS`-преамбуле, дивергенции, `EFU` и `OPC_KILL` (100% FP32).
-- **Аппаратный `Early-Preamble` (`SHPS`) + пропуск VS-преамбулы:** полное 2.0x масштабирование `Wave128` для `early_preamble`, защита от скрытого сброса в медленный `late preamble` (`MR !46556`, `MR !45752`) и отключение лишней uniform-преамбулы для вершинных шейдеров (как в драйвере Qualcomm и `faux123`).
-- **4-уровневый приоритет `constfile`:** загрузка констант UBO и `bufferDeviceAddress` в сверхбыструю память констант с приоритетом *вложенные циклы → циклы → безусловный код → ветки* — меньше обращений к кэшу `UCHE`.
-- **Аппаратные и компиляторные MR Mesa:** **`!47224`** (`umad16 / mad32.u16` — `-2.07%` инструкций и `-9.95%` спиллов регистров), **`!47708`** (расширение аппаратного сжатия UBWC без потерь на 7 семейств форматов), **`!37924`** (`ir3_opt_absneg`), **`!47680`** (планировщик без ложных зависимостей), **`!47716`** (SSBO через `ldib`/UCHE), **`!47185`**, **`!47665`**, **`!47371`** (LRZ на sparse MRT), **`!43714`** (пропуск лишнего sysmem flush), **`!47479`** (`sparseResidencyImage2D`), а также **`Early-Z`** без LRZ (ARMSX2).
-- **Опциональный фикс `TU_UBO_SUBVEC4_LDC=1`:** по умолчанию выключен (0 оверхеда); при включении исправляет артефакты «8-рядной лесенки» на волосах и краях моделей в *Pokémon Scarlet/Violet*.
+### Взятые патчи (Mesa MRs и сообщество)
 
-**3. KGSL, GMEM, память и Android 15:**
-- **Ускоренный KGSL:** lock-free userspace-кэш завершённых GPU timestamps (убирает лишние `ioctl` при опросе fence/timeline), zero-alloc `vkQueueSubmit` через TLS, fast-path `kgsl_syncobj_merge` для 0–1 семафоров, приоритет KGSL 5 + `PWR_CONSTRAINT`.
-- **Тюнинг 2 МБ GMEM:** убран искусственный штраф `+10%` для GMEM, добавлен 15% гистерезис GMEM/SYSMEM и прореживание замеров 1 из 8 кадров после прогрева (`-87%` лишних `ZPASS_DONE` и блокировок).
-- **Экономия ОЗУ и защита от вылетов:** резерв 1/8 ОЗУ для системы (`DD-Turnip PR #64` — защита от LMKD), пул субаллокаторов пайплайнов с точной обрезкой (`MR !47572`), общее состояние констант шейдеров (`MR !47740`, `tu_graphics_pipeline` уменьшен в 4.2x), сжатый retained NIR, освобождение раздутых CS BO, кэш `/proc/meminfo` (100 мс), **`IMapper5` + `UBWC swapchain`** (Leb-Sun).
-
-**4. Сборка и профилирование:**
-- **Full LTO** под `ARMv8.5-A` / `Cortex-A710` + **`Machine Function Splitting`** + чистый линейный **мульти-игровой PGO** (*BotW* + *Mario Odyssey*, баланс 45%/55%, `0` горячих mismatch).
+- **Mesa MRs (новые и ещё не влитые в upstream):**
+  - **`!47224`** — упаковка `umad16 / mad32.u16` (`-2.07%` инструкций и `-9.95%` спиллов регистров на 9.42% шейдеров).
+  - **`!47708`** — расширение аппаратного сжатия UBWC без потерь на 7 пропущенных семейств форматов (`A2B10G10R10`, `R16`, `R16G16B16A16` и др.).
+  - **`!45752`** и **`!46556`** — фиксы A7xx gen1 и защита аппаратного `early_preamble` + `scalar_predicates` от скрытого сброса в медленный `late preamble`.
+  - **`!37924`** *(Igalia)* — проход `ir3_opt_absneg` (вклейка `-x` / `|x|` в модификаторы ALU).
+  - **`!47680`**, **`!47716`**, **`!47185`**, **`!47665`** — планировщик `ir3` без ложных зависимостей, чтение SSBO через `ldib` (UCHE), бинарный поиск `ir3_def_live_after`, компактный спиллер.
+  - **`!47740`**, **`!47572`**, **`!43714`**, **`!47371`**, **`!47732`** *(Qualcomm)*, **`!47479`** — общее состояние констант (размер `tu_graphics_pipeline` снижен в 4.2x), пул субаллокаторов пайплайнов с обрезкой, пропуск лишнего sysmem flush, LRZ на sparse MRT, порядок типов кэшированной памяти, `sparseResidencyImage2D`.
+- **[DD-Turnip](https://github.com/Droid-Deck/Drivers) & Leb-Sun:**
+  - База Android NDK-сборки, `PR #64` (резерв 1/8 ОЗУ для системы — защита от вылетов LMKD), `IMapper5` + `UBWC swapchain`, сжатый (сериализованный) retained NIR, выделенный тип памяти `DEVICE_LOCAL-only`, `FD_DEV_FEATURES` в ключе кэша, детектор UBWC без устаревшего `gmsm`.
+- **ARMSX2 Turnip (Brian Degenhardt):**
+  - `Early-Z` при безопасном тесте глубины без LRZ, кэш `/proc/meminfo` (100 мс), освобождение раздутых CS BO при сбросе, повторная отправка draw-state после статического пайплайна.
+- **[faux123](https://github.com/faux123/turnip-faux123-driver):**
+  - Идея и адаптация пропуска uniform-преамбулы для вершинных шейдеров (VS) на Adreno 7xx (как в закрытом драйвере Qualcomm).
 
 ### Установка (Peanuts Native)
 1. Скачайте `.zip` (не распаковывая) → **Settings → Graphics → GPU driver → From a file**.
@@ -147,27 +157,37 @@ Custom **Mesa Turnip** Vulkan driver based on **[DD-Turnip](https://github.com/D
 | **Average power draw** | — | **`3.28 W`** *(~6 h on battery)* |
 | **Peak SoC temperature** | — | **`64 °C`** *(0% throttling)* |
 
-### Detailed Optimizations
+### Original Work
 
-**1. CPU Encoder, Render Passes & Command-Buffer Reset (`tu_cmd_buffer` / `tu_descriptor_set`):**
-- **New in `v1.0.60` — Lazy dynamic rendering input attachments:** `vkCmdBeginRendering` no longer eagerly builds and emits `GMEM` + `SYSMEM` input-attachment descriptor tables on every pass (~774 builds & ~200 KB descriptor patching/frame in *BotW*); emission is deferred until an FS actually reads dynamic input attachments (via a `__attribute__((noinline))` helper that preserves 100% of `tu6_draw_common`'s PGO profile). Fully safe for classic `VkRenderPass`, `custom_resolve`, secondary CBs, and `resuming`.
-- **New in `v1.0.60` — Zero-realloc `push_set` & guarded `vis_stream` mutex:** `tu_reset_cmd_buffer` reuses `push_set.mapped_ptr` across frames without `vk_free` + `vk_realloc` (respecting `RELEASE_RESOURCES_BIT`), and skips locking global `vis_stream_suballocator_mtx` when `vis_stream_cs_bos` is empty (~55 fewer allocs and ~55 fewer global mutex locks/frame in *BotW*).
-- **CPU Encoder v3:** Exact `tu_emit_draw_state` dirty mask (~3000 dead calls/frame eliminated), `dyn_dirty` fast-path, merged `CP_SET_DRAW_STATE`, empty `HS/DS/GS/fs_params` & inactive const stage elision, lazy FDM `patchpoints_ctx` (0 allocs/pass), inline `Push Descriptors`, and redundant `BindVertexBuffers2` skip.
+- **CPU Encoder, Render Passes & Command-Buffer Reset (`tu_cmd_buffer` / `tu_descriptor_set`):**
+  - *New in `v1.0.60`:* Lazy dynamic rendering input-attachment draw states (eliminates ~774 redundant table builds & ~200 KB descriptor patching/frame in *BotW*, using a PGO-safe `__attribute__((noinline))` helper; full support for `VkRenderPass`, `custom_resolve`, secondary CBs, and `resuming`).
+  - *New in `v1.0.60`:* Zero-realloc `push_set.mapped_ptr` reuse (~55 fewer `vk_free`/`vk_realloc` pairs/frame, respecting `RELEASE_RESOURCES_BIT`) and guarded global `vis_stream_suballocator_mtx` lock (~55 fewer locks/frame).
+  - CPU Encoder v3: exact `tu_emit_draw_state` dirty gate (~3000 dead calls/frame removed), `dyn_dirty` fast-path, merged `CP_SET_DRAW_STATE`, empty `HS/DS/GS/fs_params` & inactive const stage elision, lazy FDM `patchpoints_ctx` (0 allocs/pass), inline `Push Descriptors`, redundant `BindVertexBuffers2` skip.
+- **`ir3` Compiler & Adreno 730 GPU:**
+  - Adaptive `Wave128` v2 (`≤64` compute → `Wave64` + `SHPS`-preamble, divergence, `EFU`, and `OPC_KILL` scoring, 100% FP32).
+  - Full 2.0x `Wave128` `Early-Preamble` (`SHPS`) cost scaling + 4-tier loop-first `constfile` priority (*nested loops → loops → unconditional → branches*).
+  - Opt-in `TU_UBO_SUBVEC4_LDC=1` *(default off; fixes "8-row staircase" hair corruption in Pokémon S/V with zero overhead when disabled)*.
+- **KGSL & 2 MB GMEM:**
+  - Lock-free userspace retired-timestamp cache (skips redundant fence/timeline `ioctl`s), zero-alloc TLS `vkQueueSubmit`, 0/1-wait `kgsl_syncobj_merge` fast-path, KGSL priority 5 + `PWR_CONSTRAINT`, 64 KiB initial CS chunk.
+  - 2 MB GMEM autotuner tuning for Adreno 730: removed arbitrary `+10%` GMEM penalty, added 15% GMEM/SYSMEM hysteresis and 1-in-8 steady-state sampling (`-87%` fewer `ZPASS_DONE` & suballocator locks).
+- **Build & Profiling:**
+  - Full LTO (`ARMv8.5-A` / `Cortex-A710`) + `Machine Function Splitting` + clean linear multi-game PGO (*BotW* 45% + *Mario Odyssey* 55%, `0` hot mismatches) with an Android-safe PGO flush hook.
 
-**2. `ir3` Compiler & Adreno 730 GPU:**
-- **Adaptive `Wave128` v2:** Small compute workgroups (`≤64` threads) automatically run `Wave64`, with divergence/EFU/`OPC_KILL`/`SHPS`-preamble scoring for fragment and compute shaders (100% FP32).
-- **Hardware `Early-Preamble` (`SHPS`) + Skip VS Preamble:** Full 2.0x `Wave128` cost scaling, protection against silent demotion to slow `late preamble` (`MR !46556`, `MR !45752`), and skipped uniform preamble on vertex shaders (matching Qualcomm proprietary driver & `faux123`).
-- **4-Tier Loop-First `constfile` Priority:** Promotes UBO and `bufferDeviceAddress` loads into fast constant RAM in strict priority order (*nested loops → loops → unconditional → branches*), reducing `UCHE` traffic.
-- **Upstream & Pending Mesa MRs:** **`!47224`** (`umad16 / mad32.u16` — `-2.07%` instrs & `-9.95%` register spills), **`!47708`** (lossless UBWC compression across 7 extra format families), **`!37924`** (`ir3_opt_absneg`), **`!47680`** (scheduler false-dep elimination), **`!47716`** (SSBO via `ldib`/UCHE), **`!47185`**, **`!47665`**, **`!47371`** (LRZ on sparse MRT), **`!43714`** (skip redundant sysmem flush), **`!47479`** (`sparseResidencyImage2D`), plus **`Early-Z`** without LRZ (ARMSX2).
-- **Opt-in `TU_UBO_SUBVEC4_LDC=1`:** Default off (zero overhead); fixes "8-row staircase" hair/edge corruption in *Pokémon Scarlet/Violet* when enabled.
+### Upstream & Community Patches
 
-**3. KGSL, GMEM, Memory & Android 15:**
-- **Fast KGSL Path:** Lock-free userspace retired-timestamp cache (skips redundant fence/timeline `ioctl`s), zero-alloc TLS `vkQueueSubmit`, 0/1-wait `kgsl_syncobj_merge` fast-path, KGSL priority 5 + `PWR_CONSTRAINT`.
-- **2 MB GMEM Autotune:** Removed arbitrary `+10%` GMEM penalty, added 15% GMEM/SYSMEM hysteresis and 1-in-8 steady-state sampling (`-87%` fewer `ZPASS_DONE` & suballocator locks).
-- **RAM Efficiency & Stability:** 1/8 RAM system reserve (`DD-Turnip PR #64` — protects against Android LMKD kills), pipeline memory suballocator pool with exact trimming (`MR !47572`), shared shader constant state (`MR !47740`, 4.2x smaller `tu_graphics_pipeline`), serialized retained NIR, oversized CS BO release, 100 ms `/proc/meminfo` cache, **`IMapper5` + `UBWC swapchain`** (Leb-Sun).
-
-**4. Build & Profiling:**
-- **Full LTO** targeting `ARMv8.5-A` / `Cortex-A710` + **`Machine Function Splitting`** + clean linear **multi-game PGO** (*BotW* + *Mario Odyssey*, 45%/55% balanced, `0` hot mismatches).
+- **Mesa MRs (pending / upstream):**
+  - **`!47224`** — `umad16 / mad32.u16` packing (`-2.07%` instrs & `-9.95%` register spills across 9.42% of shaders).
+  - **`!47708`** — lossless UBWC compression across 7 extra format families (`A2B10G10R10`, `R16`, `R16G16B16A16`, etc.).
+  - **`!45752`** & **`!46556`** — A7xx gen1 fixes and protection for hardware `early_preamble` + `scalar_predicates` against silent demotion to slow `late preamble`.
+  - **`!37924`** *(Igalia)* — `ir3_opt_absneg` pass folding `-x` / `|x|` into ALU source modifiers.
+  - **`!47680`**, **`!47716`**, **`!47185`**, **`!47665`** — `ir3` scheduler false-dep removal, uniform read-only SSBO via `ldib` (UCHE), binary search `ir3_def_live_after`, compact spiller next-use packing.
+  - **`!47740`**, **`!47572`**, **`!43714`**, **`!47371`**, **`!47732`** *(Qualcomm)*, **`!47479`** — shared shader constant state (4.2x smaller `tu_graphics_pipeline`), trimmed pipeline memory suballocator pool, skip redundant sysmem flush, LRZ on sparse MRT, cached memory type ordering, `sparseResidencyImage2D`.
+- **[DD-Turnip](https://github.com/Droid-Deck/Drivers) & Leb-Sun:**
+  - Android NDK build foundation, `PR #64` (1/8 RAM system reserve against Android LMKD kills), `IMapper5` + `UBWC swapchain`, serialized retained NIR, dedicated `DEVICE_LOCAL-only` memory type, `FD_DEV_FEATURES` shader cache key, legacy-free UBWC gralloc detection.
+- **ARMSX2 Turnip (Brian Degenhardt):**
+  - `Early-Z` for safe depth directions without LRZ, 100 ms `/proc/meminfo` cache, oversized CS BO release on reset, re-emit draw state after static pipeline.
+- **[faux123](https://github.com/faux123/turnip-faux123-driver):**
+  - Skip uniform-math preamble on Vertex Shaders (VS) for Adreno 7xx (matching Qualcomm proprietary driver).
 
 ### Installation (Peanuts Native)
 1. Download the `.zip` (do not extract) → **Settings → Graphics → GPU driver → From a file**.
