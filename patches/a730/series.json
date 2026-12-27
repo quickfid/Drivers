@@ -374,5 +374,15 @@
     "ru": "Опциональный фикс косвенных sub-vec4 чтений UBO во фрагментных шейдерах на Adreno 7xx (TU_UBO_SUBVEC4_LDC=1, по умолчанию выкл): убирает артефакты «8-рядной лесенки» (например, в Pokémon Scarlet/Violet) без лишней нагрузки на остальные игры",
     "added_after": "1.0.46",
     "kind": "render"
+  },
+  {
+    "file": "scripts/tu_pass_reset_opt.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu: lazy dynamic rendering input-attachment draw states (PGO-safe noinline helper) + zero-realloc push_set reuse and guarded vis_stream mutex in tu_reset_cmd_buffer",
+    "ru": "Ленивые input-аттачменты dynamic rendering (без лишней сборки 774 таблиц/кадр, с сохранением 100% PGO) + переиспользование push_set.mapped_ptr без malloc/free и условный мьютекс vis_stream при сбросе командного буфера",
+    "added_after": "1.0.56",
+    "kind": "perf"
   }
 ]
