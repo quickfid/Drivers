@@ -1,0 +1,51 @@
+From 49f9c21d42fe533892fc6be3c1d64e1b4183d342 Mon Sep 17 00:00:00 2001
+From: Ali Milhim <alimilhim5@gmail.com>
+Date: Wed, 25 Nov 2026 05:03:12 +0200
+Subject: [PATCH] ir3/merge_regs: don't merge a tied dst and its src at
+ different offsets
+
+On a6xx/a7xx, an SSBO/image atomic writes its result into the same registers
+it reads its input (dummy, data) from, so its dst is tied to that src.
+
+If the data is also used later, e.g. stored right after the atomic
+together with the result, merging tries to line the data up with the
+store. That puts the atomic's src one register after its dst in the
+merge set, so they are no longer the same registers. RA then sees two
+values of one merge set partially overlap while both are live, and
+asserts:
+
+   ir3_ra.c:143: interval_insert: Assertion
+   `right->reg->interval_start <= interval->reg->interval_start' failed.
+
+The fix: refuse to merge a tied dst and its src at different offsets so
+the data gets copied instead.
+
+Rebased onto Mesa 37685b9c3e (other_dom variable name) from Mesa MR !46706.
+Cc: mesa-stable
+---
+ src/freedreno/ir3/ir3_merge_regs.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/src/freedreno/ir3/ir3_merge_regs.c b/src/freedreno/ir3/ir3_merge_regs.c
+index 593790a4a602..7706e9443fab 100644
+--- a/src/freedreno/ir3/ir3_merge_regs.c
++++ b/src/freedreno/ir3/ir3_merge_regs.c
+@@ -305,6 +305,15 @@ merge_sets_interfere(struct ir3_liveness *live, struct ir3_merge_set *a,
+       for (int i = 0; i <= other_dom_index; i++) {
+          if (can_skip_interference(&current, &other_dom[i]))
+             continue;
+ 
++         /* The dst is tied to this src, so they must use the same registers.
++          * Merging can still try to put them at different offsets, e.g. when
++          * lining up an atomic's data with a later store. Refuse that merge,
++          * so the data gets copied instead.
++          */
++         if (current.reg->tied && current.reg->tied->def == other_dom[i].reg &&
++             current.offset != other_dom[i].offset)
++            return true;
++
+          /* Ok, now we actually have to check interference. Since we know
+           * that other_dom[i] dominates current, this boils down to checking
+           * whether other_dom[i] is live after current.
+-- 
+2.53.0
