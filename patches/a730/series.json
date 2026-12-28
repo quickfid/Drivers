@@ -83,7 +83,7 @@
     "summary": "Keep an eighth of RAM out of the Vulkan memory budget so Android LMKD does not kill the app (DD-Turnip PR #64)",
     "ru": "Резерв 1/8 ОЗУ для системы вне бюджета памяти Vulkan (DD-Turnip PR #64) — защита от вылетов LMKD в долгих сессиях",
     "added_after": "1.0.34",
-    "kind": "stability"
+    "kind": "stable"
   },
   {
     "file": "scripts/kgsl_a730_tuning.py",
@@ -392,8 +392,8 @@
     ],
     "summary": "tu: reserve Vulkan heap budget before allocating BO (Mesa main 6bdce2d3) to prevent OOM overshoot in long sessions",
     "ru": "Резервирование бюджета кучи Vulkan до аллокации BO (Mesa main 6bdce2d3) — защита от превышения ОЗУ и вылетов LMKD в долгих сессиях",
-    "added_after": "1.0.60",
-    "kind": "stability"
+    "added_after": "1.0.59",
+    "kind": "stable"
   },
   {
     "file": "a730/0019-ir3-ra-spill-partial-overlap-mr47634.patch",
@@ -402,8 +402,8 @@
     ],
     "summary": "ir3/ra: handle partially-overlapping src/dst correctly during spilling (Mesa MR !47634) to prevent corruption in complex shaders",
     "ru": "Фикс частично перекрывающихся src/dst при спиллинге в регистровом аллокаторе ir3 (Mesa MR !47634) — защита от артефактов в сложных шейдерах",
-    "added_after": "1.0.60",
-    "kind": "stability"
+    "added_after": "1.0.59",
+    "kind": "stable"
   },
   {
     "file": "a730/0020-ir3-merge-regs-tied-dst-src-mr46706.patch",
@@ -412,7 +412,7 @@
     ],
     "summary": "ir3/merge_regs: refuse merging a tied dst and its src at different offsets to prevent RA assertion/corruption on SSBO/image atomics (Mesa MR !46706)",
     "ru": "Фикс ir3_merge_regs для связанных dst/src в атомарных операциях SSBO/image (Mesa MR !46706) — защита от падений и артефактов компилятора шейдеров",
-    "added_after": "1.0.69",
-    "kind": "stability"
+    "added_after": "1.0.59",
+    "kind": "stable"
   }
 ]

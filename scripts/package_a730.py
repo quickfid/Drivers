@@ -28,7 +28,8 @@ def package_name(version, variant):
 def a730_files(version, mesa_version, library, api, licenses, repo, recipe, variant='lto'):
     commit = mesa_commit()
     meta = adrenotools_meta(f'Turnip A730 v{version}{VARIANTS[variant][2]}',
-                            f'Turnip for Adreno 730 (Snapdragon 8/8+ Gen 1), Mesa {mesa_version} ({commit[:10]})', version, api)
+                            f'Turnip for Adreno 730 (Snapdragon 8/8+ Gen 1), Mesa {mesa_version} ({commit[:10]})',
+                            version, api, author='quickfid')
     lto_str = 'with' if variant.startswith('lto') else 'without'
     pgo_str = 'without' if variant.endswith('-nopgo') else 'with'
     notice = f'''{PREFIX}{version}{VARIANTS[variant][1]}
@@ -61,7 +62,7 @@ def main():
     parser.add_argument('--out', type=Path, default=Path('out'))
     parser.add_argument('--dist', type=Path, default=Path('dist'))
     args = parser.parse_args()
-    if not re.fullmatch(r'\d+\.\d+\.\d+', args.version):
+    if not re.fullmatch(r'\d+\.\d+(?:\.\d+)?', args.version):
         fail(f'bad version {args.version}')
     source = args.out / VARIANTS[args.variant][0]
     built_from = (source / 'mesa-commit').read_text().strip()

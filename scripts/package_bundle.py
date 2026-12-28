@@ -61,12 +61,12 @@ def verify(platform, library):
     return hashlib.sha256(data).hexdigest(), api
 
 
-def adrenotools_meta(name, description, driver_version, api):
+def adrenotools_meta(name, description, driver_version, api, author='DroidDeck'):
     return {
         'schemaVersion': 1,
         'name': name,
         'description': description,
-        'author': 'DroidDeck',
+        'author': author,
         'packageVersion': '1',
         'vendor': 'Mesa',
         'driverVersion': driver_version,
