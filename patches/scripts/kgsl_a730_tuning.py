@@ -1,6 +1,6 @@
 from mesa_edit import replace
 
-# 1. Context creation: add configurable KGSL_CONTEXT_PWR_CONSTRAINT (TU_A730_PWR_CONSTRAINT=1|2|0, default 1),
+# 1. Context creation: add configurable KGSL_CONTEXT_PWR_CONSTRAINT (TU_A730_PWR_CONSTRAINT=2|1|0, default 2),
 #    high game priority (5), and VK context type, with safe fallback.
 replace(
     'src/freedreno/vulkan/tu_knl_kgsl.cc',
@@ -17,24 +17,24 @@ kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
    if (ret)
       return ret;''',
     '''/* TU_A730_PWR_CONSTRAINT:
- *   "1" (default): context + cmdbatch PWR_CONSTRAINT (identical to v1.0.60)
- *   "2" or "ctx":  context PWR_CONSTRAINT only (no per-batch DCVS hold)
- *   "0":           both disabled (allow DCVS idle drop between frames)
+ *   "2" or "ctx" (default): context PWR_CONSTRAINT only (no per-batch DCVS hold)
+ *   "1" or "full":          context + cmdbatch PWR_CONSTRAINT (legacy v1.0.60 behavior)
+ *   "0" or "off":           both disabled (allow DCVS idle drop between frames)
  */
-static uint32_t g_kgsl_pwr_batch_flag = KGSL_CMDBATCH_PWR_CONSTRAINT;
+static uint32_t g_kgsl_pwr_batch_flag = 0u;
 
 static int
 kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
 {
    const char *pwr_env = getenv("TU_A730_PWR_CONSTRAINT");
    uint32_t ctx_pwr_flag = KGSL_CONTEXT_PWR_CONSTRAINT;
-   uint32_t batch_pwr_flag = KGSL_CMDBATCH_PWR_CONSTRAINT;
+   uint32_t batch_pwr_flag = 0u;
    if (pwr_env) {
-      if (strcmp(pwr_env, "0") == 0) {
-         ctx_pwr_flag = 0u;
-         batch_pwr_flag = 0u;
-      } else if (strcmp(pwr_env, "2") == 0 || strcmp(pwr_env, "ctx") == 0) {
+      if (strcmp(pwr_env, "1") == 0 || strcmp(pwr_env, "full") == 0) {
          ctx_pwr_flag = KGSL_CONTEXT_PWR_CONSTRAINT;
+         batch_pwr_flag = KGSL_CMDBATCH_PWR_CONSTRAINT;
+      } else if (strcmp(pwr_env, "0") == 0 || strcmp(pwr_env, "off") == 0) {
+         ctx_pwr_flag = 0u;
          batch_pwr_flag = 0u;
       }
    }
@@ -61,7 +61,7 @@ kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
       if (ret)
          return ret;
    }''',
-    'KGSL context: configurable 3-mode PWR_CONSTRAINT (1|2|0), game priority (5), and VK type',
+    'KGSL context: configurable 3-mode PWR_CONSTRAINT (2|1|0, default 2), game priority (5), and VK type',
 )
 
 # 2. Lock-free userspace retired timestamp cache per KGSL context_id (avoids redundant ioctls on fence/timeline polls).

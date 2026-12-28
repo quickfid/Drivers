@@ -90,8 +90,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "Lock-free userspace KGSL retired timestamp cache (skips redundant fence/timeline ioctls), zero-alloc TLS submit cache, KGSL priority 5 + VK type + PWR_CONSTRAINT",
-    "ru": "Lock-free userspace-кэш завершённых GPU timestamps (убирает лишние ioctl при опросе fence/timeline), zero-alloc vkQueueSubmit, приоритет KGSL 5 и PWR_CONSTRAINT",
+    "summary": "Lock-free userspace KGSL retired timestamp cache (skips redundant fence/timeline ioctls), zero-alloc TLS submit cache, KGSL priority 5 + VK type + context-only PWR_CONSTRAINT=2 default (configurable 2|1|0)",
+    "ru": "Lock-free userspace-кэш завершённых GPU timestamps (убирает лишние ioctl), zero-alloc vkQueueSubmit с полным сбросом, приоритет KGSL 5 и режим питания PWR_CONSTRAINT=2 по умолчанию (настраивается 2|1|0)",
     "added_after": "1.0.16",
     "kind": "perf"
   },
@@ -180,8 +180,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "64 KiB minimum initial command stream chunk for growable CS + 0/1-wait fast-path in kgsl_syncobj_merge()",
-    "ru": "Стартовый чанк командного буфера 64 КБ (меньше дробления draw calls на IB) + fast-path в kgsl_syncobj_merge() для 0–1 семафоров",
+    "summary": "64 KiB minimum initial/reset floor for growable CS (aligned with tu/0003 to prevent light-submit BO thrash while still trimming >64 KiB bloat) + 0/1-wait fast-path in kgsl_syncobj_merge()",
+    "ru": "Единый минимум 64 КБ для стартового чанка и порога сброса CS (убирает паразитное перевыделение BO на лёгких сабмитах при сохранении обрезки >64 КБ) + fast-path в kgsl_syncobj_merge() для 0–1 семафоров",
     "added_after": "1.0.17",
     "kind": "perf"
   },
@@ -403,6 +403,26 @@
     "summary": "ir3/ra: handle partially-overlapping src/dst correctly during spilling (Mesa MR !47634) to prevent corruption in complex shaders",
     "ru": "Фикс частично перекрывающихся src/dst при спиллинге в регистровом аллокаторе ir3 (Mesa MR !47634) — защита от артефактов в сложных шейдерах",
     "added_after": "1.0.60",
+    "kind": "stability"
+  },
+  {
+    "file": "scripts/ir3_desc_prefetch_priority.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3/preamble: unconditional-first FS descriptor prefetching for Adreno 730's 4-slot prefetch limit (with zero-overhead skip on straight-line shaders, 100% FP32)",
+    "ru": "Приоритетная предзагрузка дескрипторов из безусловных блоков для лимита 4 слотов Adreno 730 (пропуск второго прохода без if-веток, 100% FP32)",
+    "added_after": "1.0.69",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0020-ir3-merge-regs-tied-dst-src-mr46706.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3/merge_regs: refuse merging a tied dst and its src at different offsets to prevent RA assertion/corruption on SSBO/image atomics (Mesa MR !46706)",
+    "ru": "Фикс ir3_merge_regs для связанных dst/src в атомарных операциях SSBO/image (Mesa MR !46706) — защита от падений и артефактов компилятора шейдеров",
+    "added_after": "1.0.69",
     "kind": "stability"
   }
 ]
