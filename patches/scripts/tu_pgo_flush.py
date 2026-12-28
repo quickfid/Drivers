@@ -50,22 +50,26 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
 replacement_kgsl = """#ifdef TU_PGO_GENERATE
 extern "C" int __llvm_profile_write_file(void);
 extern "C" void __llvm_profile_reset_counters(void);
+
+static __attribute__((noinline)) void
+tu_pgo_on_submit(void)
+{
+   static uint32_t tu_pgo_submit_cnt = 0;
+   static volatile int tu_pgo_flushing = 0;
+   if ((__atomic_add_fetch(&tu_pgo_submit_cnt, 1, __ATOMIC_RELAXED) % 30000u) == 0u) {
+      if (!__atomic_exchange_n(&tu_pgo_flushing, 1, __ATOMIC_ACQUIRE)) {
+         __llvm_profile_write_file();
+         __llvm_profile_reset_counters();
+         __atomic_store_n(&tu_pgo_flushing, 0, __ATOMIC_RELEASE);
+      }
+   }
+}
 #endif
 
 """ + anchor_kgsl + """
 
 #ifdef TU_PGO_GENERATE
-   {
-      static uint32_t tu_pgo_submit_cnt = 0;
-      static volatile int tu_pgo_flushing = 0;
-      if ((__atomic_add_fetch(&tu_pgo_submit_cnt, 1, __ATOMIC_RELAXED) % 30000u) == 0u) {
-         if (!__atomic_exchange_n(&tu_pgo_flushing, 1, __ATOMIC_ACQUIRE)) {
-            __llvm_profile_write_file();
-            __llvm_profile_reset_counters();
-            __atomic_store_n(&tu_pgo_flushing, 0, __ATOMIC_RELEASE);
-         }
-      }
-   }
+   tu_pgo_on_submit();
 #endif"""
 
 assert anchor_kgsl in kgsl_src, "kgsl_queue_submit anchor not found"
