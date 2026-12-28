@@ -115,6 +115,19 @@ jobs:
         run: |
           set -euo pipefail
           scripts/build_android.sh mesa a730 2>&1 | tee build.log
+      - name: Check PGO profile freshness
+        if: env.SKIP == '0' && env.EFF_PGO == 'use'
+        run: |
+          set -euo pipefail
+          PAT='function control flow change detected|profile data may be out of date'
+          STALE_COUNT=$(grep -cE "$PAT" build.log || true)
+          echo "PGO hash-mismatch warnings (${{ matrix.variant }}): $STALE_COUNT" | tee -a "$GITHUB_STEP_SUMMARY"
+          HOT_STALE=$(grep -E "$PAT" build.log | grep -E 'tu6_draw_common|tu_CmdDraw|tu_CmdBind|tu_push_descriptor_set|kgsl_queue_submit|wait_timestamp_safe' || true)
+          if [ -n "$HOT_STALE" ]; then
+            echo "::error::Stale PGO profile detected in hot functions:"
+            echo "$HOT_STALE"
+            exit 1
+          fi
       - name: Show compile errors
         if: failure() && env.SKIP == '0'
         run: |

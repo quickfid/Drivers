@@ -1,0 +1,201 @@
+From 782f9d7db3eba04e84cac01a95fb1d157c0a1dcb Mon Sep 17 00:00:00 2001
+From: Connor Abbott <cwabbott0@gmail.com>
+Date: Fri, 18 Dec 2026 15:31:29 -0500
+Subject: [PATCH] ir3/ra: Handle partially-overlaping src/dst correctly when
+ spilling
+
+It's an invariant of RA that the set of live intervals form a forest at
+each point of the program, with no intervals partially overlapping. We
+assert this in the interval-handling code, which can't handle
+partially-overlapping intervals. However, if a source is killed then it
+may partially overlap with the destination. This interacts with a corner
+case of RA, where if a source is killed but is not at the top level or
+has children underneath it, we have to consider it killed after the
+destination for pressure-accounting purposes, because when shuffling
+around the sources to make space for the destination we cannot just
+shuffle around the killed source but also have to shuffle around the
+entire tree containing the source and the other live-through interval(s)
+in the tree cannot overlap with the destination. However, it may
+happen that this killed-but-not-really-killed source may partially
+overlap with the destination. In RA proper we already handled it
+correctly, by allocating a register for the destination early but then
+removing the killed source later, but we didn't account for this when
+spilling/pressure accounting, and just inserted the destination early
+which resulted in asserts. Instead, increase the pressure without
+actually inserting the destination interval until the sources are
+removed. Note that split/collect have to be treated specially, as in
+RA itself.
+
+Cc: mesa-stable
+---
+ src/freedreno/ir3/ir3_spill.c | 92 ++++++++++++++++++++++++++++++-----
+ 1 file changed, 79 insertions(+), 13 deletions(-)
+
+diff --git a/src/freedreno/ir3/ir3_spill.c b/src/freedreno/ir3/ir3_spill.c
+index 503f49cf4012..060bd5751ebc 100644
+--- a/src/freedreno/ir3/ir3_spill.c
++++ b/src/freedreno/ir3/ir3_spill.c
+@@ -64,6 +64,12 @@ struct ra_spill_interval {
+ 
+    /* Whether this interval can be rematerialized. */
+    bool can_rematerialize;
++
++   /* Whether this interval's size has been added to cur_pressure. This
++    * may happen before the node is actually inserted but is always true once
++    * inserted.
++    */
++   bool has_added_pressure;
+ };
+ 
+ struct ra_spill_block_state {
+@@ -369,6 +375,7 @@ ra_spill_interval_init(struct ra_spill_interval *interval,
+    interval->already_spilled = false;
+    interval->needs_reload = false;
+    interval->cant_spill = false;
++   interval->has_added_pressure = false;
+    interval->can_rematerialize = can_rematerialize(reg);
+ }
+ 
+@@ -427,12 +434,13 @@ ra_spill_interval_half_cmp(const struct rb_node *_a, const struct rb_node *_b)
+ }
+ 
+ static void
+-interval_add(struct ir3_reg_ctx *_ctx, struct ir3_reg_interval *_interval)
++interval_add_pressure(struct ra_spill_ctx *ctx, struct ra_spill_interval *interval)
+ {
+-   struct ra_spill_interval *interval = ir3_reg_interval_to_interval(_interval);
+-   struct ra_spill_ctx *ctx = ir3_reg_ctx_to_ctx(_ctx);
++   if (interval->has_added_pressure)
++      return;
+ 
+    unsigned size = reg_size(interval->interval.reg);
++
+    if (interval->interval.reg->flags & IR3_REG_SHARED) {
+       ctx->cur_pressure.shared += size;
+       if (interval->interval.reg->flags & IR3_REG_HALF)
+@@ -440,17 +448,31 @@ interval_add(struct ir3_reg_ctx *_ctx, struct ir3_reg_interval *_interval)
+    } else {
+       if (interval->interval.reg->flags & IR3_REG_HALF) {
+          ctx->cur_pressure.half += size;
+-         if (ctx->spilling) {
+-            rb_tree_insert(&ctx->half_live_intervals, &interval->half_node,
+-                           ra_spill_interval_half_cmp);
+-         }
+       }
+       if (ctx->merged_regs || !(interval->interval.reg->flags & IR3_REG_HALF)) {
+          ctx->cur_pressure.full += size;
+-         if (ctx->spilling) {
+-            rb_tree_insert(&ctx->full_live_intervals, &interval->node,
+-                           ra_spill_interval_cmp);
+-         }
++      }
++   }
++
++   interval->has_added_pressure = true;
++}
++
++static void
++interval_add(struct ir3_reg_ctx *_ctx, struct ir3_reg_interval *_interval)
++{
++   struct ra_spill_interval *interval = ir3_reg_interval_to_interval(_interval);
++   struct ra_spill_ctx *ctx = ir3_reg_ctx_to_ctx(_ctx);
++
++   interval_add_pressure(ctx, interval);
++
++   if (!(interval->interval.reg->flags & IR3_REG_SHARED) && ctx->spilling) {
++      if (interval->interval.reg->flags & IR3_REG_HALF) {
++         rb_tree_insert(&ctx->half_live_intervals, &interval->half_node,
++                        ra_spill_interval_half_cmp);
++      }
++      if (ctx->merged_regs || !(interval->interval.reg->flags & IR3_REG_HALF)) {
++         rb_tree_insert(&ctx->full_live_intervals, &interval->node,
++                        ra_spill_interval_cmp);
+       }
+    }
+ }
+@@ -480,6 +502,8 @@ interval_delete(struct ir3_reg_ctx *_ctx, struct ir3_reg_interval *_interval)
+          }
+       }
+    }
++
++   interval->has_added_pressure = false;
+ }
+ 
+ static void
+@@ -577,6 +601,44 @@ insert_dst(struct ra_spill_ctx *ctx, struct ir3_register *dst)
+    }
+ }
+ 
++/* In some cases we have to allocate space for a destination before removing
++ * sources which are killed:
++ *
++ * - If the source has children or parents in the interval forest.
++ * - If the destination is early-clobber or tied and the tied source is
++ *   live-through.
++ *
++ * In these cases, we don't consider the killed sources and destination as
++ * interfering, so there is no guarantee that they don't partially overlap. If
++ * we naively model this by inserting the destination before removing the
++ * killed sources, then we can get partially overlapping intervals which isn't
++ * valid. Therefore we need to increase the pressure as-if we inserted the
++ * destination interval, but delay actually inserting it. This mirrors what RA
++ * does, where we allocate registers for the destination before removing the
++ * sources and then inserting the destinations.
++ *
++ * This assumes that when actually inserting the interval that it will be at the
++ * top level in the forest. This is the case for everything except
++ * split/collect, because it cannot have the same value as anything live-through
++ * and therefore cannot overlap in the merge set, but may not be true for split
++ * and collect. However split and collect cannot have partially-overlapping
++ * sources and destinations, because with split the sources are scalar and will
++ * collect the destination is scalar, so we can just insert the destination
++ * early instead. This mirrors how RA treats split/collect differently.
++ */
++static void
++handle_dst_early(struct ra_spill_ctx *ctx, struct ir3_instruction *instr,
++                 struct ir3_register *dst)
++{
++   if (instr->opc == OPC_META_SPLIT || instr->opc == OPC_META_COLLECT) {
++      insert_dst(ctx, dst);
++   } else {
++      struct ra_spill_interval *interval = ctx->intervals[dst->name];
++      if (!interval->has_added_pressure)
++         interval_add_pressure(ctx, interval);
++   }
++}
++
+ static void
+ insert_src(struct ra_spill_ctx *ctx, struct ir3_register *src)
+ {
+@@ -1073,7 +1135,7 @@ handle_instr(struct ra_spill_ctx *ctx, struct ir3_instruction *instr)
+       struct ir3_register *tied_src = dst->tied;
+       if ((tied_src && !is_killed(ctx, tied_src)) ||
+           (dst->flags & IR3_REG_EARLY_CLOBBER))
+-         insert_dst(ctx, dst);
++         handle_dst_early(ctx, instr, dst);
+    }
+ 
+    if (ctx->spilling)
+@@ -1094,7 +1156,7 @@ handle_instr(struct ra_spill_ctx *ctx, struct ir3_instruction *instr)
+    }
+ 
+    ra_foreach_dst (dst, instr) {
+-      insert_dst(ctx, dst);
++      handle_dst_early(ctx, instr, dst);
+    }
+ 
+    if (ctx->spilling)
+@@ -1110,6 +1172,10 @@ handle_instr(struct ra_spill_ctx *ctx, struct ir3_instruction *instr)
+          remove_src(ctx, instr, src);
+    }
+ 
++   ra_foreach_dst (dst, instr) {
++      insert_dst(ctx, dst);
++   }
++
+    if (ctx->spilling) {
+       ra_foreach_src (src, instr) {
+          rewrite_src(ctx, instr, src);
+-- 
+GitLab
+

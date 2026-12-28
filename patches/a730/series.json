@@ -380,9 +380,29 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu: lazy dynamic rendering input-attachment draw states (PGO-safe noinline helper) + zero-realloc push_set reuse and guarded vis_stream mutex in tu_reset_cmd_buffer",
-    "ru": "Ленивые input-аттачменты dynamic rendering (без лишней сборки 774 таблиц/кадр, с сохранением 100% PGO) + переиспользование push_set.mapped_ptr без malloc/free и условный мьютекс vis_stream при сбросе командного буфера",
+    "summary": "tu: lazy dynamic rendering input-attachment draw states (PGO-safe noinline helper) + zero-realloc push_set reuse (64 KiB cap) and guarded vis_stream mutex in tu_reset_cmd_buffer",
+    "ru": "Ленивые input-аттачменты dynamic rendering (без лишней сборки 774 таблиц/кадр, с сохранением 100% PGO) + переиспользование push_set.mapped_ptr (потолок 64 КБ) и условный мьютекс vis_stream при сбросе командного буфера",
     "added_after": "1.0.56",
     "kind": "perf"
+  },
+  {
+    "file": "a730/0018-tu-reserve-heap-budget-before-allocating-bo.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu: reserve Vulkan heap budget before allocating BO (Mesa main 6bdce2d3) to prevent OOM overshoot in long sessions",
+    "ru": "Резервирование бюджета кучи Vulkan до аллокации BO (Mesa main 6bdce2d3) — защита от превышения ОЗУ и вылетов LMKD в долгих сессиях",
+    "added_after": "1.0.60",
+    "kind": "stability"
+  },
+  {
+    "file": "a730/0019-ir3-ra-spill-partial-overlap-mr47634.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3/ra: handle partially-overlapping src/dst correctly during spilling (Mesa MR !47634) to prevent corruption in complex shaders",
+    "ru": "Фикс частично перекрывающихся src/dst при спиллинге в регистровом аллокаторе ir3 (Mesa MR !47634) — защита от артефактов в сложных шейдерах",
+    "added_after": "1.0.60",
+    "kind": "stability"
   }
 ]

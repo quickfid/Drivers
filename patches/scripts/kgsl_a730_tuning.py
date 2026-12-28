@@ -1,9 +1,13 @@
 from mesa_edit import replace
 
-# 1. Context creation: add KGSL_CONTEXT_PWR_CONSTRAINT, high game priority (5), and VK context type, with safe fallback.
+# 1. Context creation: add configurable KGSL_CONTEXT_PWR_CONSTRAINT (TU_A730_PWR_CONSTRAINT=1|2|0, default 1),
+#    high game priority (5), and VK context type, with safe fallback.
 replace(
     'src/freedreno/vulkan/tu_knl_kgsl.cc',
-    '''   struct kgsl_drawctxt_create req = {
+    '''static int
+kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
+{
+   struct kgsl_drawctxt_create req = {
       .flags = KGSL_CONTEXT_SAVE_GMEM |
               KGSL_CONTEXT_NO_GMEM_ALLOC |
               KGSL_CONTEXT_PREAMBLE,
@@ -12,28 +16,52 @@ replace(
    int ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
    if (ret)
       return ret;''',
-    '''   const uint32_t base_flags = KGSL_CONTEXT_SAVE_GMEM |
+    '''/* TU_A730_PWR_CONSTRAINT:
+ *   "1" (default): context + cmdbatch PWR_CONSTRAINT (identical to v1.0.60)
+ *   "2" or "ctx":  context PWR_CONSTRAINT only (no per-batch DCVS hold)
+ *   "0":           both disabled (allow DCVS idle drop between frames)
+ */
+static uint32_t g_kgsl_pwr_batch_flag = KGSL_CMDBATCH_PWR_CONSTRAINT;
+
+static int
+kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
+{
+   const char *pwr_env = getenv("TU_A730_PWR_CONSTRAINT");
+   uint32_t ctx_pwr_flag = KGSL_CONTEXT_PWR_CONSTRAINT;
+   uint32_t batch_pwr_flag = KGSL_CMDBATCH_PWR_CONSTRAINT;
+   if (pwr_env) {
+      if (strcmp(pwr_env, "0") == 0) {
+         ctx_pwr_flag = 0u;
+         batch_pwr_flag = 0u;
+      } else if (strcmp(pwr_env, "2") == 0 || strcmp(pwr_env, "ctx") == 0) {
+         ctx_pwr_flag = KGSL_CONTEXT_PWR_CONSTRAINT;
+         batch_pwr_flag = 0u;
+      }
+   }
+   g_kgsl_pwr_batch_flag = batch_pwr_flag;
+
+   const uint32_t base_flags = KGSL_CONTEXT_SAVE_GMEM |
                                KGSL_CONTEXT_NO_GMEM_ALLOC |
                                KGSL_CONTEXT_PREAMBLE;
    struct kgsl_drawctxt_create req = {
       .flags = base_flags |
-               KGSL_CONTEXT_PWR_CONSTRAINT |
+               ctx_pwr_flag |
                (5u << KGSL_CONTEXT_PRIORITY_SHIFT) |
                (KGSL_CONTEXT_TYPE_VK << KGSL_CONTEXT_TYPE_SHIFT),
    };
 
    int ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
-   if (ret) {
-      req.flags = base_flags | KGSL_CONTEXT_PWR_CONSTRAINT;
+   if (ret && ctx_pwr_flag) {
+      req.flags = base_flags | ctx_pwr_flag;
       ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
-      if (ret) {
-         req.flags = base_flags;
-         ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
-         if (ret)
-            return ret;
-      }
+   }
+   if (ret) {
+      req.flags = base_flags;
+      ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
+      if (ret)
+         return ret;
    }''',
-    'KGSL context: enable PWR_CONSTRAINT, game priority (5), and VK type with fallback',
+    'KGSL context: configurable 3-mode PWR_CONSTRAINT (1|2|0), game priority (5), and VK type',
 )
 
 # 2. Lock-free userspace retired timestamp cache per KGSL context_id (avoids redundant ioctls on fence/timeline polls).
@@ -247,17 +275,28 @@ kgsl_submit_finish(struct tu_device *device,
 
 static thread_local kgsl_submit_tls_slot tls_kgsl_submit;
 
+static inline void
+kgsl_submit_reset(struct tu_kgsl_queue_submit *s)
+{
+   struct util_dynarray commands = s->commands;
+   struct util_dynarray ranges = s->ranges;
+   struct util_dynarray bind_cmds = s->bind_cmds;
+   util_dynarray_clear(&commands);
+   util_dynarray_clear(&ranges);
+   util_dynarray_clear(&bind_cmds);
+   memset(s, 0, sizeof(*s));
+   s->commands = commands;
+   s->ranges = ranges;
+   s->bind_cmds = bind_cmds;
+}
+
 static void *
 kgsl_submit_create(struct tu_device *device)
 {
    if (!tls_kgsl_submit.in_use) {
       tls_kgsl_submit.in_use = true;
       struct tu_kgsl_queue_submit *s = &tls_kgsl_submit.submit;
-      util_dynarray_clear(&s->commands);
-      util_dynarray_clear(&s->ranges);
-      util_dynarray_clear(&s->bind_cmds);
-      s->cur_vma = NULL;
-      s->cur_vma_range_start = 0;
+      kgsl_submit_reset(s);
       return s;
    }
    return vk_zalloc(&device->vk.alloc, sizeof(struct tu_kgsl_queue_submit), 8,
@@ -287,15 +326,15 @@ kgsl_submit_finish(struct tu_device *device,
    util_dynarray_fini(&submit->bind_cmds);
    vk_free(&device->vk.alloc, submit);
 }''',
-    'Zero-alloc thread-local submit slot in kgsl_submit_create/finish',
+    'Zero-alloc thread-local submit slot with full kgsl_submit_reset()',
 )
 
-# 4. Set KGSL_CMDBATCH_PWR_CONSTRAINT on GPU command batch submit.
+# 4. Set configurable KGSL_CMDBATCH_PWR_CONSTRAINT on GPU command batch submit (branchless, preserves PGO).
 replace(
     'src/freedreno/vulkan/tu_knl_kgsl.cc',
     '''      struct kgsl_gpu_command req = {
          .flags = KGSL_CMDBATCH_SUBMIT_IB_LIST,''',
     '''      struct kgsl_gpu_command req = {
-         .flags = KGSL_CMDBATCH_SUBMIT_IB_LIST | KGSL_CMDBATCH_PWR_CONSTRAINT,''',
-    'Set KGSL_CMDBATCH_PWR_CONSTRAINT on GPU command batch submit',
+         .flags = KGSL_CMDBATCH_SUBMIT_IB_LIST | g_kgsl_pwr_batch_flag,''',
+    'Set configurable KGSL_CMDBATCH_PWR_CONSTRAINT on GPU command batch submit (branchless)',
 )

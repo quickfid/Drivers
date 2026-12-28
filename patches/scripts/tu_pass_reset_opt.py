@@ -172,7 +172,7 @@ RESET_CB_PUSH_REPLACE = """   const bool release_resources =
       }
       uint32_t *saved_ptr = cmd_buffer->descriptors[i].push_set.mapped_ptr;
       uint32_t saved_size = cmd_buffer->descriptors[i].push_set.host_size;
-      if (release_resources) {
+      if (release_resources || saved_size > 65536u) {
          vk_free(&cmd_buffer->device->vk.alloc, saved_ptr);
          saved_ptr = NULL;
          saved_size = 0;

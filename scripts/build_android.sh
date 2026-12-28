@@ -58,7 +58,7 @@ if [[ "${PGO_MODE:-none}" == "generate" ]]; then
   pgo_ldflags="-fprofile-generate=${pgo_dir}"
 elif [[ "${PGO_MODE:-none}" == "use" ]]; then
   : "${PGO_PROFILE:?set PGO_PROFILE to a .profdata file when PGO_MODE=use}"
-  pgo_cflags="-fprofile-use=${PGO_PROFILE} -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -fsplit-machine-functions"
+  pgo_cflags="-fprofile-use=${PGO_PROFILE} -Wno-profile-instr-unprofiled -fsplit-machine-functions"
   if [[ "${LTO:-1}" == "1" ]]; then
     pgo_ldflags="-Wl,-mllvm,-split-machine-functions"
   fi
