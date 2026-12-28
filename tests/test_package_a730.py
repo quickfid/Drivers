@@ -28,32 +28,36 @@ class A730SeriesTest(unittest.TestCase):
 
 class A730PackageTest(unittest.TestCase):
     def test_flat_adrenotools_package(self):
-        files = a730_files('1.0.7', '27.0.0-devel', b'ELF', 30, {'LICENSES/mesa/license.rst': b'MIT'}, 'o/r', 'abc')
+        files = a730_files('1.1', '27.0.0-devel', b'ELF', 30, {'LICENSES/mesa/license.rst': b'MIT'}, 'o/r', 'abc')
         self.assertFalse([name for name in files if '/' in name])
         self.assertEqual(files[LIBRARY], b'ELF')
         meta = json.loads(files['meta.json'])
         self.assertEqual(meta['libraryName'], LIBRARY)
-        self.assertEqual(meta['driverVersion'], '1.0.7')
+        self.assertEqual(meta['driverVersion'], '1.1')
+        self.assertEqual(meta['author'], 'quickfid')
+        self.assertNotIn('DD-Turnip', meta['name'])
         self.assertIn(mesa_commit()[:10], meta['description'])
         self.assertIn('https://github.com/o/r/tree/abc', files['NOTICE'].decode())
 
     def test_variants_are_told_apart(self):
-        self.assertEqual(package_name('1.0.7', 'lto'), 'DD-Turnip-A730-v1.0.7.zip')
-        self.assertEqual(package_name('1.0.7', 'nolto'), 'DD-Turnip-A730-v1.0.7-noLTO.zip')
-        names = {json.loads(a730_files('1.0.7', '27', b'', 30, {}, 'o/r', 'abc', variant)['meta.json'])['name'] for variant in VARIANTS}
-        self.assertEqual(len(names), 2)
+        self.assertEqual(package_name('1.1', 'lto'), 'Turnip-A730-v1.1.zip')
+        self.assertEqual(package_name('1.1', 'lto-nopgo'), 'Turnip-A730-v1.1-noPGO.zip')
+        self.assertEqual(package_name('1.1', 'nolto'), 'Turnip-A730-v1.1-noLTO.zip')
+        self.assertEqual(package_name('1.1', 'nolto-nopgo'), 'Turnip-A730-v1.1-noLTO-noPGO.zip')
+        names = {json.loads(a730_files('1.1', '27', b'', 30, {}, 'o/r', 'abc', variant)['meta.json'])['name'] for variant in VARIANTS}
+        self.assertEqual(len(names), 4)
 
     def test_pin_is_a_full_commit(self):
         self.assertTrue(re.fullmatch(r'[0-9a-f]{40}', mesa_commit()))
-        self.assertTrue(PREFIX.startswith('DD-Turnip-'))
+        self.assertTrue(PREFIX.startswith('Turnip-A730-'))
 
 
 class A730NotesTest(unittest.TestCase):
     def test_every_patch_is_in_the_notes(self):
-        text = notes('1.0.7')
+        text = notes('1.1')
         self.assertFalse(re.search(r'@[A-Z_]+@', text))
         for variant in VARIANTS:
-            self.assertIn(package_name('1.0.7', variant), text)
+            self.assertIn(package_name('1.1', variant), text)
         for entry in series('a730'):
             self.assertEqual(text.count(f'- {entry["ru"]}.'), 1, entry['file'])
             self.assertIn(entry.get('kind', 'perf'), KINDS)

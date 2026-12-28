@@ -32,13 +32,20 @@ def notes(version):
     new = [e for e in entries if e.get('added_after') == base]
     old = [e for e in entries if e.get('added_after') != base]
     head = (PATCHES / 'a730' / 'release-notes.md').read_text()
-    for key, value in {'VERSION': version, 'LTO_ZIP': package_name(version, 'lto'), 'NOLTO_ZIP': package_name(version, 'nolto'),
-                       'MESA': f'[`{mesa_commit()[:10]}`]({MESA_URL}/-/commit/{mesa_commit()})', 'NEW': str(len(new)),
+    for key, value in {'VERSION': version,
+                       'LTO_ZIP': package_name(version, 'lto'),
+                       'NOPGO_ZIP': package_name(version, 'lto-nopgo'),
+                       'NOLTO_ZIP': package_name(version, 'nolto'),
+                       'NOLTO_NOPGO_ZIP': package_name(version, 'nolto-nopgo'),
+                       'MESA': f'[`{mesa_commit()[:10]}`]({MESA_URL}/-/commit/{mesa_commit()})',
+                       'NEW': str(len(new)),
                        'BASE': base}.items():
         head = head.replace(f'@{key}@', value)
     lines = [head.rstrip(), '', f'## Новые патчи после v{base}: {len(new)}']
     for kind, title in KINDS.items():
-        lines += ['', f'### {title}', '', *(linked(e) for e in new if e['kind'] == kind)]
+        items = [linked(e) for e in new if e.get('kind') == kind]
+        if items:
+            lines += ['', f'### {title}', '', *items]
     lines += ['', f'## Уже были в v{base}: {len(old)}', '', *(linked(e) for e in old)]
     return '\n'.join(lines) + '\n'
 
