@@ -4,8 +4,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "Key the shader cache on FD_DEV_FEATURES, so switching a device property takes effect without clearing the cache",
-    "ru": "Кэш шейдеров учитывает переменную FD_DEV_FEATURES"
+    "summary": "Key the shader cache on FD_DEV_FEATURES and opt-in TU_UBO_SUBVEC4_LDC=1, so toggling either takes effect without clearing the cache",
+    "ru": "Кэш шейдеров учитывает переменные FD_DEV_FEATURES и TU_UBO_SUBVEC4_LDC=1"
   },
   {
     "file": "scripts/gralloc_ubwc_detect.py",
@@ -180,8 +180,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "64 KiB minimum initial command stream chunk for growable CS + 0/1-wait fast-path in kgsl_syncobj_merge()",
-    "ru": "Стартовый чанк командного буфера 64 КБ (меньше дробления draw calls на IB) + fast-path в kgsl_syncobj_merge() для 0–1 семафоров",
+    "summary": "0/1-wait fast-path in kgsl_syncobj_merge() avoiding temporary syncobj allocation on single-semaphore submits",
+    "ru": "Быстрый путь в kgsl_syncobj_merge() для 0–1 семафоров без лишнего копирования на ~95% сабмитов",
     "added_after": "1.0.17",
     "kind": "perf"
   },
@@ -280,8 +280,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "ir3: add opt_absneg pass (Igalia) to fold abs/neg into ALU source modifiers across 5.15% of shaders, cutting code size, full registers and (sy) syncs (Mesa MR 37924)",
-    "ru": "Новый проход оптимизатора ir3_opt_absneg (MR !37924, Igalia): вклеивает -x и |x| прямо в модификаторы ALU-инструкций (затрагивает 5.15% шейдеров, меньше размер кода, регистры и (sy)-синхронизации)",
+    "summary": "ir3: add hardened opt_absneg pass (Mesa MR 37924 + SAT guard, FABS-before-FNEG ordering fix, ir3_valid_flags checks) to safely fold abs/neg into ALU source modifiers",
+    "ru": "Укреплённый проход оптимизатора ir3_opt_absneg (MR !37924 + защита от (sat), исправленный порядок FABS→FNEG и проверка ir3_valid_flags): безопасно вклеивает -x и |x| в модификаторы ALU без искажений знака",
     "added_after": "1.0.23",
     "kind": "perf"
   },
@@ -340,8 +340,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu: add missing UBWC compatibility classes for B8G8R8A8, R16, A2B10G10R10, R16G16B16A16, R32 (Mesa MR !47708)",
-    "ru": "Расширение аппаратного сжатия без потерь UBWC (Mesa MR !47708) на 7 пропущенных семейств форматов (включая A2B10G10R10 и R16/R16G16B16A16 из BotW) — меньше трафика LPDDR5 и ниже ватты",
+    "summary": "tu: add missing UBWC compatibility classes (B8G8R8A8_INT on a7xx_gen1/A730; R16, A2B10G10R10, R16G16*/R32* FLOAT on a7xx_gen2+, Mesa MR !47708)",
+    "ru": "Расширение таблиц совместимости UBWC (Mesa MR !47708): B8G8R8A8_UINT/SINT на Adreno 730 (a7xx_gen1), остальные классы R16/A2B10G10R10/FLOAT — на a7xx_gen2+",
     "added_after": "1.0.41",
     "kind": "perf"
   },

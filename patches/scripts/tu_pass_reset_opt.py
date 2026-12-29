@@ -135,7 +135,8 @@ SET_IAL_REPLACE = """   if (cmd->dynamic_pass.subpass_count > 1) {
       cmd->dynamic_subpasses[1].input_count = input_count;
    }
 
-   tu_maybe_set_input_attachments<CHIP>(cmd, cmd->state.subpass, false);"""
+   tu_set_input_attachments<CHIP>(cmd, cmd->state.subpass);
+   cmd->state.rp.input_attachments_pending = false;"""
 
 FLUSH_IA_ANCHOR = """   if (!fs->fs.dynamic_input_attachments_used)
       return;

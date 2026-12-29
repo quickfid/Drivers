@@ -36,15 +36,34 @@ REPLACE_2 = """   default:
    }
 }
 
+static bool
+a7xx_preamble_expects_wave128(const struct ir3_shader_variant *v)
+{
+   if (!v || v->compiler->gen < 7 || !v->compiler->info->props.has_early_preamble)
+      return false;
+   if (v->shader_options.real_wavesize == IR3_SINGLE_ONLY ||
+       (ir3_shader_debug & IR3_DBG_THREAD64))
+      return false;
+   if (v->type == MESA_SHADER_FRAGMENT)
+      return true;
+   if (!mesa_shader_stage_is_compute(v->type))
+      return false;
+   if (v->shader_options.real_wavesize != IR3_DOUBLE_ONLY && !v->local_size_variable) {
+      uint32_t wg_threads = (uint32_t)v->local_size[0] *
+                            (uint32_t)v->local_size[1] *
+                            (uint32_t)v->local_size[2];
+      if (wg_threads > 0 && wg_threads <= v->compiler->info->threadsize_base)
+         return false;
+   }
+   return true;
+}
+
 static float
 instr_cost(nir_instr *instr, const void *data)
 {
    const struct ir3_shader_variant *v = data;
    float cost = base_instr_cost(instr, data);
-   if (cost > 0.0f && v && v->compiler->gen >= 7 &&
-       v->compiler->info->props.has_early_preamble &&
-       (v->type == MESA_SHADER_FRAGMENT ||
-        mesa_shader_stage_is_compute(v->type))) {
+   if (cost > 0.0f && a7xx_preamble_expects_wave128(v)) {
       cost *= 2.0f;
    }
    return cost;
