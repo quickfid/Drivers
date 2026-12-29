@@ -98,7 +98,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..a041d5dfafd9b8bf6fd7f7ec96880fa826eb0288
 --- /dev/null
 +++ b/src/freedreno/ir3/ir3_opt_absneg.c
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,225 @@
 +/*
 + * Copyright © 2025 Igalia S.L.
 + * SPDX-License-Identifier: MIT
@@ -108,6 +108,12 @@ index 0000000000000000000000000000000000000000..a041d5dfafd9b8bf6fd7f7ec96880fa8
 +#include "ir3_shader.h"
 +
 +#include "util/ralloc.h"
++
++static bool
++can_fneg_src(struct ir3_instruction *instr, unsigned n)
++{
++   return ir3_valid_flags(instr, n, instr->srcs[n]->flags ^ IR3_REG_FNEG);
++}
 +
 +static void
 +fneg_src(struct ir3_register *src)
@@ -123,6 +129,8 @@ index 0000000000000000000000000000000000000000..a041d5dfafd9b8bf6fd7f7ec96880fa8
 +   case OPC_SIGN_F:
 +   case OPC_TRUNC_F:
 +   case OPC_RCP:
++      if (!can_fneg_src(instr, 0))
++         return false;
 +      /* -mul(x, y) == mul(-x, y)
 +       * -sign/trunc/rcp(x) == sign/trunc/rcp(-x)
 +       */
@@ -134,6 +142,8 @@ index 0000000000000000000000000000000000000000..a041d5dfafd9b8bf6fd7f7ec96880fa8
 +      if (is_signed_zero_preserve(instr)) {
 +         return false;
 +      }
++      if (!can_fneg_src(instr, 0) || !can_fneg_src(instr, 1))
++         return false;
 +
 +      /* -add(x, y) == add(-x, -y) */
 +      fneg_src(instr->srcs[0]);
@@ -141,18 +151,24 @@ index 0000000000000000000000000000000000000000..a041d5dfafd9b8bf6fd7f7ec96880fa8
 +      return true;
 +
 +   case OPC_CEIL_F:
++      if (!can_fneg_src(instr, 0))
++         return false;
 +      /* -ceil(x) == floor(-x) */
 +      fneg_src(instr->srcs[0]);
 +      instr->opc = OPC_FLOOR_F;
 +      return true;
 +
 +   case OPC_FLOOR_F:
++      if (!can_fneg_src(instr, 0))
++         return false;
 +      /* -floor(x) == ceil(-x) */
 +      fneg_src(instr->srcs[0]);
 +      instr->opc = OPC_CEIL_F;
 +      return true;
 +
 +   case OPC_MIN_F:
++      if (!can_fneg_src(instr, 0) || !can_fneg_src(instr, 1))
++         return false;
 +      /* -min(x, y) == max(-x, -y) */
 +      fneg_src(instr->srcs[0]);
 +      fneg_src(instr->srcs[1]);
@@ -160,6 +176,8 @@ index 0000000000000000000000000000000000000000..a041d5dfafd9b8bf6fd7f7ec96880fa8
 +      return true;
 +
 +   case OPC_MAX_F:
++      if (!can_fneg_src(instr, 0) || !can_fneg_src(instr, 1))
++         return false;
 +      /* -max(x, y) == min(-x, -y) */
 +      fneg_src(instr->srcs[0]);
 +      fneg_src(instr->srcs[1]);
@@ -175,6 +193,8 @@ index 0000000000000000000000000000000000000000..a041d5dfafd9b8bf6fd7f7ec96880fa8
 +
 +   case OPC_SEL_F16:
 +   case OPC_SEL_F32:
++      if (!can_fneg_src(instr, 0) || !can_fneg_src(instr, 2))
++         return false;
 +      /* -sel(x, c, y) == sel(-x, c, -y)
 +       */
 +      fneg_src(instr->srcs[0]);
@@ -187,6 +207,8 @@ index 0000000000000000000000000000000000000000..a041d5dfafd9b8bf6fd7f7ec96880fa8
 +      if (is_signed_zero_preserve(instr)) {
 +         return false;
 +      }
++      if (!can_fneg_src(instr, 0) || !can_fneg_src(instr, 2))
++         return false;
 +
 +       /* -mad(x, y, z) == mad(-x, y, -z) */
 +      fneg_src(instr->srcs[0]);
@@ -196,6 +218,13 @@ index 0000000000000000000000000000000000000000..a041d5dfafd9b8bf6fd7f7ec96880fa8
 +   default:
 +      return false;
 +   }
++}
++
++static bool
++can_fabs_src(struct ir3_instruction *instr, unsigned n)
++{
++   return ir3_valid_flags(
++      instr, n, (instr->srcs[n]->flags | IR3_REG_FABS) & ~IR3_REG_FNEG);
 +}
 +
 +static void
@@ -212,6 +241,8 @@ index 0000000000000000000000000000000000000000..a041d5dfafd9b8bf6fd7f7ec96880fa8
 +{
 +   switch (instr->opc) {
 +   case OPC_MUL_F:
++      if (!can_fabs_src(instr, 0) || !can_fabs_src(instr, 1))
++         return false;
 +      /* |mul(x, y)| == mul(|x|, |y|) */
 +      fabs_src(instr->srcs[0]);
 +      fabs_src(instr->srcs[1]);
@@ -219,6 +250,8 @@ index 0000000000000000000000000000000000000000..a041d5dfafd9b8bf6fd7f7ec96880fa8
 +
 +   case OPC_SIGN_F:
 +   case OPC_RCP:
++      if (!can_fabs_src(instr, 0))
++         return false;
 +      /* |sign/rcp(x)| == sign/rcp(|x|) */
 +      fabs_src(instr->srcs[0]);
 +      return true;
@@ -251,29 +284,25 @@ index 0000000000000000000000000000000000000000..a041d5dfafd9b8bf6fd7f7ec96880fa8
 +         /* If the source instruction is used by instructions other than absneg,
 +          * we cannot modify it.
 +          */
-+         if (src_instr->uses->entries > 1) {
++         if (src_instr->uses->entries != 1) {
 +            continue;
 +         }
 +
-+         /* In order to remove a (sat)absneg, we'll have to move the (sat) to
-+          * the source instruction; bail out if it doesn't support (sat).
++         /* Never distribute (abs)/(neg) across (sat) on either instruction:
++          * -clamp(x, 0, 1) != clamp(-x, 0, 1) and |clamp(x, 0, 1)| != clamp(|x|, 0, 1).
++          * Also bail out on repeated instructions.
 +          */
-+         if (absneg->flags & IR3_INSTR_SAT) {
++         if ((src_instr->flags & IR3_INSTR_SAT) ||
++             (absneg->flags & IR3_INSTR_SAT) ||
++             src_instr->repeat || absneg->repeat) {
 +            continue;
 +         }
 +
-+         if (src->flags & IR3_REG_FNEG) {
-+            if (try_opt_fneg(v->compiler, src_instr)) {
-+               src->flags &= ~IR3_REG_FNEG;
-+               progress = true;
-+            } else {
-+               /* No point in trying to optimize away (abs) if we still need
-+                * (neg) on absneg.
-+                */
-+               continue;
-+            }
-+         }
-+
++         /* Hardware applies (abs) before (neg): (abs)(neg)x == -|x|.
++          * Therefore we MUST distribute (abs) first. If (abs) cannot be
++          * distributed into src_instr, we must NOT distribute (neg) across it,
++          * because |-f(x)| == +|f(x)| != -|f(x)|.
++          */
 +         if (src->flags & IR3_REG_FABS) {
 +            if (try_opt_fabs(src_instr)) {
 +               src->flags &= ~IR3_REG_FABS;
@@ -283,14 +312,10 @@ index 0000000000000000000000000000000000000000..a041d5dfafd9b8bf6fd7f7ec96880fa8
 +            }
 +         }
 +
-+         if (!(src->flags & (IR3_REG_FNEG | IR3_REG_FABS))) {
-+            /* If (neg) and (abs) have both been removed, ir3_cp will clean up
-+             * the resulting no-op absneg. We just have to move any (sat) to the
-+             * source.
-+             */
-+            if (absneg->flags & IR3_INSTR_SAT) {
-+               absneg->flags &= ~IR3_INSTR_SAT;
-+               src_instr->flags |= IR3_INSTR_SAT;
++         if (src->flags & IR3_REG_FNEG) {
++            if (try_opt_fneg(v->compiler, src_instr)) {
++               src->flags &= ~IR3_REG_FNEG;
++               progress = true;
 +            }
 +         }
 +      }

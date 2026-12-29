@@ -31,15 +31,17 @@ replace(
 
    ir3_split_dest(b, dst, ldc, 0, ncomp);""",
     """   static int ubo_subvec4_ldc_opt = -1;
-   if (unlikely(ubo_subvec4_ldc_opt < 0)) {
+   int ubo_opt = __atomic_load_n(&ubo_subvec4_ldc_opt, __ATOMIC_RELAXED);
+   if (unlikely(ubo_opt < 0)) {
       const char *env = getenv("TU_UBO_SUBVEC4_LDC");
-      ubo_subvec4_ldc_opt = (env && strcmp(env, "1") == 0) ? 1 : 0;
+      ubo_opt = (env && strcmp(env, "1") == 0) ? 1 : 0;
+      __atomic_store_n(&ubo_subvec4_ldc_opt, ubo_opt, __ATOMIC_RELAXED);
    }
 
    unsigned ncomp = intr->num_components;
    unsigned comp = nir_intrinsic_component(intr);
    bool use_shared = !intr->def.divergent && ctx->compiler->info->props.has_scalar_alu;
-   bool widen_vec4 = ubo_subvec4_ldc_opt &&
+   bool widen_vec4 = ubo_opt &&
                      ctx->compiler->gen == 7 &&
                      ctx->so->type == MESA_SHADER_FRAGMENT &&
                      !use_shared &&

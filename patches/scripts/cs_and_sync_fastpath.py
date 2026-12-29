@@ -1,15 +1,8 @@
 from mesa_edit import replace
 
-# 1. Start growable command streams (TU_CS_MODE_GROW) with at least 64 KiB (16384 dwords)
-#    to reduce IB splitting and reallocs on heavy Switch/BotW frames (tu/0003 trims back to initial_size on reset).
-replace(
-    'src/freedreno/vulkan/tu_cs.cc',
-    '   cs->next_bo_size = initial_size;',
-    '   cs->next_bo_size = (mode == TU_CS_MODE_GROW) ? MAX2(initial_size, 16384u) : initial_size;',
-    'Use 64 KiB minimum initial chunk size for growable command streams',
-)
-
-# 2. Fast-path in kgsl_syncobj_merge() for 0 or 1 wait semaphore (~95% of Peanuts Native submits).
+# Fast-path in kgsl_syncobj_merge() for 0 or 1 wait semaphore (~95% of Peanuts Native submits).
+# (32 KiB initial draw_cs/sub_cs sizing is handled cleanly in tu_cpu_hotpath_a730.py without
+#  conflicting with tu/0003-tu-release-oversized-cs-bos-on-reset.patch.)
 replace(
     'src/freedreno/vulkan/tu_knl_kgsl.cc',
     '''static VkResult

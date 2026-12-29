@@ -1,6 +1,6 @@
 # Turnip A730
 
-👉 **[Download Latest Release — Turnip A730 v1.1](https://github.com/quickfid/Drivers/releases/latest)**
+👉 **[Download Latest Release — Turnip A730 v1.1.1](https://github.com/quickfid/Drivers/releases/latest)**
 
 <details open>
 <summary><b>🇷🇺 Русский</b></summary>
@@ -11,7 +11,7 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 - **100% честная графика (`FP32`):** никаких даунгрейдов точности, отключённых эффектов или спидхаков — нативная картинка во всей библиотеке Nintendo Switch, хоумбрю, DXVK и VKD3D.
 - **Заметно быстрее стоковых и сторонних сборок Turnip:** в реальных замерах на POCO F5 Pro обходит `Turnip_A6xx_A7xx_P1-Fix` по барьерам CPU (**`-64%`**), `part submits` (**`-54%`**), рендер-пассам (**`-26%`**), `vkQueueSubmit` (**`-27%`**) и времени GPU/кадра (**`-1.5…-2.2 мс`**).
-- **Чистый PGO с `0` несовпадений из `7818` функций (`1.12 млрд` счётчиков):** свежий мульти-игровой профиль (*BotW* + *Super Mario Odyssey*) с исправленным `noinline`-хуком сброса профиля и строгим CI-гейтом — ускорение `vkQueueSubmit` (**`-10%` тактов CPU**) и рендер-пассов (**`-6%`**) без единого риска для картинки.
+- **Чистый PGO (`1.12 млрд` счётчиков, 100% совпадение всех горячих функций):** свежий мульти-игровой профиль (*BotW* + *Super Mario Odyssey*) с исправленным `noinline`-хуком сброса профиля и строгим CI-гейтом — ускорение `vkQueueSubmit` (**`-10%` тактов CPU**) и рендер-пассов (**`-6%`**) без единого риска для картинки.
 - **Оптимизированный режим питания KGSL из коробки:** контекстный `TU_A730_PWR_CONSTRAINT=2` включён по умолчанию (без спама `KGSL_CMDBATCH_PWR_CONSTRAINT` на каждом из ~55 сабмитов/кадр) — никаких переменных окружения прописывать не нужно.
 - **Проверенная выносливость в долгих сессиях:** в 20-минутном стресс-тесте *BotW* (в чехле, с включённым Wi-Fi и сотовой сетью) драйвер показал **`4.27 Вт`**, пик SoC **`74 °C`**, стабильные **`30.21 FPS`** в нагруженных сценах и **0 утечек ОЗУ** (`1700 → 2250 MiB`).
 
@@ -19,10 +19,10 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 | Файл | LTO | PGO | Для каких устройств и задач |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(PGO: BotW + Mario, `0` несовпадений)* |
-| **`Turnip-A730-v1.1-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
-| **`Turnip-A730-v1.1-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
+| **`Turnip-A730-v1.1.1.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(PGO: BotW + Mario, горячие функции 100%)* |
+| **`Turnip-A730-v1.1.1-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.1-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
+| **`Turnip-A730-v1.1.1-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
 > Не поддерживаются: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(нет `ARMv8.5-A`)* и **SD 8 Elite** *(Adreno 830)*.
 
@@ -32,7 +32,7 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 **The Legend of Zelda: Breath of the Wild** *(30 к/с — сравнение в строго одинаковых тяжёлых сценах `≥ 3800 draws` без троттлинга + долгий прогон)*
 
-| Показатель | `Turnip P1-Fix` | `v1.0.59` | **Новая (`v1.1`)** |
+| Показатель | `Turnip P1-Fix` | `v1.0.59` | **Серия `v1.1` / `v1.1.1`** |
 | :--- | :--- | :--- | :--- |
 | **FPS в тяжёлых сценах (`≥ 3800 draws`)** | `29.30` к/с | `30.20` к/с | **`30.21` к/с** |
 | **`vkQueueSubmit` (драйвер / 1 вызов)** | `0.89 мс` *(37.7 мкс)* | `0.68 мс` *(22.4 мкс)* | **`0.65 мс` *(21.6 мкс, `41 124` такта — `-9.7%` к v1.0.59)*** |
@@ -47,7 +47,7 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 **Super Mario Odyssey** *(60 к/с, 10 мин)*
 
-| Показатель | `v1.0.45` | **`v1.0.59` / `v1.1`** |
+| Показатель | `v1.0.45` | **`v1.0.59` / `v1.1.1`** |
 | :--- | :--- | :--- |
 | **Средний FPS** | `60.2–60.3` к/с | **`60.22` к/с** *(1% Low `49.38`)* |
 | **Пропуски кадров** | `28–48` | **`19` (-32…60%)** |
@@ -55,10 +55,18 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 | **Полный цикл кадра (`p90`)** | `16.30–16.95 мс` | **`15.80 мс` (-0.50…1.15 мс)** |
 | **Среднее потребление / пик SoC** | — | **`3.28 Вт` / `64 °C`** *(0% троттлинга)* |
 
-### Что нового в `v1.1` (после `v1.0.59`)
+### Что нового в `v1.1.1` (полный аудит драйвера)
+
+- **Компилятор `ir3_opt_absneg` (MR `!37924`):** закрыт баг проталкивания `-x`/`|x|` через `SAT` (`clamp(0,1)`) и инверсии знака на `-|op(a,b)|` (строгий порядок `FABS → FNEG`, проверка `ir3_valid_flags()` и `uses == 1`).
+- **Синхронизация KGSL (`tu_knl_kgsl.cc`):** убрана небезопасная неатомарная запись `s->state = SIGNALED` в `kgsl_syncobj_wait()`; userspace-кэш завершённых GPU timestamps переведён на единый 64-битный `std::atomic<uint64_t>[32]` с CAS-инвалидацией при создании/закрытии контекста и атомарным `g_kgsl_pwr_batch_flag`.
+- **Командные буферы (`tu_cs.cc`):** убран конфликтный глобальный минимум `64 КБ` для всех мелких `TU_CS_MODE_GROW` потоков (прекращает переаллокации на 5-dword стримах автотюнера и сохраняет 32 КБ для `draw_cs`/`sub_cs`); оставлен 0/1-semaphore fast-path `kgsl_syncobj_merge()`.
+- **Dynamic Rendering Local Read (`tu_cmd_buffer.cc`):** `vkCmdSetRenderingInputAttachmentIndicesKHR` сразу переизлучает input-аттачменты и сбрасывает `input_attachments_pending` (корректная работа с secondary command buffers).
+- **Кэш шейдеров, Wave128 и сборка:** `TU_UBO_SUBVEC4_LDC=1` добавлен в ключ кэша `tu_device_get_cache_uuid()` (атомарное чтение env); `ir3_wave128_preamble` синхронизирован с условиями `Wave64`; убран нестандартный флаг `-fmerge-all-constants`.
+
+### Что было добавлено в `v1.1` (после `v1.0.59`)
 
 - **KGSL `TU_A730_PWR_CONSTRAINT=2` по умолчанию:** оставляет контекстный `KGSL_CONTEXT_PWR_CONSTRAINT` (плавный выход GPU без лишних задержек) и убирает избыточный per-batch `KGSL_CMDBATCH_PWR_CONSTRAINT` на каждом сабмите; branchless-реализация сохраняет 100% PGO *(при желании можно вручную задать `=1` или `=0`)*.
-- **Чистый пересбор PGO с `0` несовпадений из `7818` функций (`1.12 млрд` счётчиков):** исправлен `noinline`-хук [tu_pgo_flush.py](patches/scripts/tu_pgo_flush.py) (больше не меняет CFG-хэш `kgsl_queue_submit`), добавлен строгий CI-гейт свежести PGO по всем горячим функциям и записаны свежие профили *BotW* + *Super Mario Odyssey*.
+- **Чистый пересбор PGO (`1.12 млрд` счётчиков):** исправлен `noinline`-хук [tu_pgo_flush.py](patches/scripts/tu_pgo_flush.py) (больше не меняет CFG-хэш `kgsl_queue_submit`), добавлен строгий CI-гейт свежести PGO по всем горячим функциям и записаны свежие профили *BotW* + *Super Mario Odyssey*.
 - **Защита от утечек и редких сбоев в долгих сессиях:**
   - Полный сброс TLS-слота `kgsl_submit_reset()` в `vkQueueSubmit`.
   - Потолок `64 КБ` на переиспользование `push_set.mapped_ptr` при сбросе командного буфера.
@@ -73,22 +81,22 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
   - CPU-энкодер v3: точный dirty-фильтр `tu_emit_draw_state` (минус ~3000 холостых вызовов/кадр), `dyn_dirty` fast-path, слияние двойного `CP_SET_DRAW_STATE`, пропуск пустых `HS/DS/GS/fs_params` и неактивных стадий констант, ленивый FDM `patchpoints_ctx`, ускоренный `Push Descriptors`, пропуск повторных `BindVertexBuffers2`.
 - **Компилятор `ir3` и GPU Adreno 730:**
   - Адаптивный `Wave128` v2 (`≤64` compute → `Wave64` + скоринг по `SHPS`-преамбуле, дивергенции, `EFU` и `OPC_KILL`, 100% FP32).
-  - Полное 2.0x масштабирование `Wave128` для `Early-Preamble` (`SHPS`) + 4-уровневый приоритет `constfile` (*вложенные циклы → циклы → безусловный код → ветки*).
-  - Опциональный фикс `TU_UBO_SUBVEC4_LDC=1` *(по умолчанию выкл; исправляет артефакты «8-рядной лесенки» в Pokémon S/V без нагрузки на остальные игры)*.
+  - Полное 2.0x масштабирование `Wave128` для `Early-Preamble` (`SHPS`) с синхронизацией `Wave64` + 4-уровневый приоритет `constfile` (*вложенные циклы → циклы → безусловный код → ветки*).
+  - Опциональный фикс `TU_UBO_SUBVEC4_LDC=1` *(по умолчанию выкл; с собственным ключом кэша шейдеров; исправляет артефакты «8-рядной лесенки» в Pokémon S/V без нагрузки на остальные игры)*.
 - **KGSL и 2 МБ GMEM:**
-  - Lock-free userspace-кэш завершённых GPU timestamps, zero-alloc TLS `vkQueueSubmit` с `kgsl_submit_reset()`, 0/1-wait fast-path в `kgsl_syncobj_merge`, приоритет KGSL 5 + контекстный `PWR_CONSTRAINT=2`, стартовый чанк CS 64 КБ.
+  - Lock-free 64-битный userspace-кэш завершённых GPU timestamps, zero-alloc TLS `vkQueueSubmit` с `kgsl_submit_reset()`, 0/1-wait fast-path в `kgsl_syncobj_merge`, приоритет KGSL 5 + контекстный `PWR_CONSTRAINT=2`, стартовые 32 КБ для `draw_cs`/`sub_cs`.
   - Тюнинг автотюнера под 2 МБ GMEM Adreno 730: убран искусственный штраф `+10%` на GMEM, добавлен 15% гистерезис GMEM/SYSMEM и прореживание замеров 1 из 8 кадров (`-87%` лишних `ZPASS_DONE` и блокировок).
 - **Сборка и профилирование:**
-  - Full LTO (`ARMv8.5-A` / `Cortex-A710`) + `Machine Function Splitting` + свежий линейный мульти-игровой PGO (`0` предупреждений из `7818` функций).
+  - Full LTO (`ARMv8.5-A` / `Cortex-A710`) + `Machine Function Splitting` + свежий линейный мульти-игровой PGO (`100%` совпадение всех горячих функций).
 
 ### Взятые патчи (Mesa MRs и сообщество)
 
 - **Mesa MRs и апстрим-коммиты:**
   - **`6bdce2d3`**, **`!47634`**, **`!46706`** — резерв бюджета кучи до аллокации BO, фикс частичного перекрытия при спиллинге, фикс `ir3_merge_regs` для связанных `dst/src` в атомиках.
   - **`!47224`** — упаковка `umad16 / mad32.u16` (`-2.07%` инструкций и `-9.95%` спиллов регистров на 9.42% шейдеров).
-  - **`!47708`** — расширение аппаратного сжатия UBWC без потерь на 7 пропущенных семейств форматов (`A2B10G10R10`, `R16`, `R16G16B16A16` и др.).
+  - **`!47708`** — расширение аппаратного сжатия UBWC без потерь (на A730/`a7xx_gen1` активно для `B8G8R8A8_INT`; классы `R16`/`A2B10G10R10`/`FLOAT` активны на `a7xx_gen2+` / A740–A750).
   - **`!45752`** и **`!46556`** — фиксы A7xx gen1 и защита аппаратного `early_preamble` + `scalar_predicates` от скрытого сброса в `late preamble`.
-  - **`!37924`** *(Igalia)* — проход `ir3_opt_absneg` (вклейка `-x` / `|x|` в модификаторы ALU).
+  - **`!37924`** *(Igalia, с доработками `SAT`/`FABS→FNEG`/`ir3_valid_flags`)* — проход `ir3_opt_absneg` (вклейка `-x` / `|x|` в модификаторы ALU).
   - **`!47680`**, **`!47716`**, **`!47185`**, **`!47665`** — планировщик `ir3` без ложных зависимостей, чтение SSBO через `ldib` (UCHE), бинарный поиск `ir3_def_live_after`, компактный спиллер.
   - **`!47740`**, **`!47572`**, **`!43714`**, **`!47371`**, **`!47732`** *(Qualcomm)*, **`!47479`** — общее состояние констант (размер `tu_graphics_pipeline` снижен в 4.2x), пул субаллокаторов пайплайнов с обрезкой, пропуск лишнего sysmem flush, LRZ на sparse MRT, порядок типов кэшированной памяти, `sparseResidencyImage2D`.
 - **Android / NDK & сообщество (Droid-Deck, Leb-Sun, Brian Degenhardt / ARMSX2, faux123):**
@@ -110,7 +118,7 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 - **100% Native `FP32` Accuracy:** Zero precision downgrades, disabled effects, or visual hacks — full compatibility across the Nintendo Switch library, homebrew, DXVK, and VKD3D.
 - **Significantly faster than stock & third-party Turnip builds:** On POCO F5 Pro, beats `Turnip_A6xx_A7xx_P1-Fix` in CPU barriers (**`-64%`**), `part submits` (**`-54%`**), render passes (**`-26%`**), `vkQueueSubmit` (**`-27%`**), and GPU frame time (**`-1.5…-2.2 ms`**).
-- **Zero-mismatch fresh PGO (`0` stale warnings across `7,818` functions / `1.12B` counts):** Re-recorded *BotW* + *Super Mario Odyssey* profiles with a `noinline` flush hook and strict CI freshness gate — cutting `vkQueueSubmit` CPU cycles (**`-10%`**) and render-pass cost (**`-6%`**) with zero visual risk.
+- **Fresh PGO (`1.12B` counts, 100% hot-function match):** Multi-game *BotW* + *Super Mario Odyssey* profiles with a `noinline` flush hook and strict CI freshness gate — cutting `vkQueueSubmit` CPU cycles (**`-10%`**) and render-pass cost (**`-6%`**) with zero visual risk.
 - **Tuned KGSL power mode out of the box:** Context-only `TU_A730_PWR_CONSTRAINT=2` is enabled by default (eliminating redundant per-batch `KGSL_CMDBATCH_PWR_CONSTRAINT` across ~55 submits/frame) — no environment variables required.
 - **Proven long-session endurance:** In a 20-minute *BotW* torture test (in a phone case, Wi-Fi & cellular ON), averaged **`4.27 W`**, **`74 °C`** peak SoC, locked **`30.21 FPS`** in heavy scenes, and **0 RAM leaks** (`1700 → 2250 MiB`).
 
@@ -118,10 +126,10 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 | File | LTO | PGO | Best For |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh PGO: BotW + Mario, `0` mismatches)* |
-| **`Turnip-A730-v1.1-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
-| **`Turnip-A730-v1.1-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
+| **`Turnip-A730-v1.1.1.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh PGO: BotW + Mario, 100% hot-function match)* |
+| **`Turnip-A730-v1.1.1-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.1-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
+| **`Turnip-A730-v1.1.1-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
 
 > Not supported: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(no `ARMv8.5-A`)* and **SD 8 Elite** *(Adreno 830)*.
 
@@ -131,7 +139,7 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 **The Legend of Zelda: Breath of the Wild** *(30 fps — strictly matched unthrottled heavy scenes `≥ 3800 draws` + endurance run)*
 
-| Metric | `Turnip P1-Fix` | `v1.0.59` | **New (`v1.1`)** |
+| Metric | `Turnip P1-Fix` | `v1.0.59` | **`v1.1` / `v1.1.1`** |
 | :--- | :--- | :--- | :--- |
 | **Heavy-scene FPS (`≥ 3800 draws`)** | `29.30` fps | `30.20` fps | **`30.21` fps** |
 | **`vkQueueSubmit` (driver / call)** | `0.89 ms` *(37.7 us)* | `0.68 ms` *(22.4 us)* | **`0.65 ms` *(21.6 us, `41,124` cyc — `-9.7%` vs v1.0.59)*** |
@@ -146,7 +154,7 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 **Super Mario Odyssey** *(60 fps, 10 min)*
 
-| Metric | `v1.0.45` | **`v1.0.59` / `v1.1`** |
+| Metric | `v1.0.45` | **`v1.0.59` / `v1.1.1`** |
 | :--- | :--- | :--- |
 | **Average FPS** | `60.2–60.3` fps | **`60.22` fps** *(1% Low `49.38`)* |
 | **Dropped frames** | `28–48` | **`19` (-32–60%)** |
@@ -154,10 +162,18 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 | **Full frame pipeline (`p90`)** | `16.30–16.95 ms` | **`15.80 ms` (-0.50–1.15 ms)** |
 | **Average power / peak SoC** | — | **`3.28 W` / `64 °C`** *(0% throttling)* |
 
-### What's New in `v1.1` (since `v1.0.59`)
+### What's New in `v1.1.1` (Full Driver Audit)
+
+- **`ir3_opt_absneg` compiler fix (MR `!37924`):** Guarded `SAT` (`clamp(0,1)`) / `repeat` / multi-use instructions, fixed `FABS → FNEG` ordering to prevent sign inversion on `-|op(a,b)|`, and validated modifier support via `ir3_valid_flags()`.
+- **KGSL synchronization hardening (`tu_knl_kgsl.cc`):** Removed unsafe non-atomic `s->state = SIGNALED` write in `kgsl_syncobj_wait()`; upgraded the retired GPU timestamp cache to a single 64-bit `std::atomic<uint64_t>[32]` with CAS invalidation on context create/destroy and atomic `g_kgsl_pwr_batch_flag`.
+- **Command stream BO conflict fix (`tu_cs.cc`):** Removed the global `64 KiB` minimum override for small `TU_CS_MODE_GROW` streams (eliminating alloc/free thrashing on 5-dword autotune/epilogue streams and preserving `32 KiB` for `draw_cs`/`sub_cs`); kept the 0/1-semaphore fast-path in `kgsl_syncobj_merge()`.
+- **Dynamic Rendering Local Read (`tu_cmd_buffer.cc`):** `vkCmdSetRenderingInputAttachmentIndicesKHR` now eagerly emits input attachments and clears `input_attachments_pending` for secondary command buffer correctness.
+- **Shader cache key, Wave128 & build hygiene:** Included `TU_UBO_SUBVEC4_LDC=1` in `tu_device_get_cache_uuid()` (with atomic env reads); synchronized `ir3_wave128_preamble` with `Wave64` heuristics; dropped non-standard `-fmerge-all-constants`.
+
+### Added in `v1.1` (since `v1.0.59`)
 
 - **Context-only `TU_A730_PWR_CONSTRAINT=2` enabled by default:** Keeps `KGSL_CONTEXT_PWR_CONSTRAINT` while dropping redundant per-submit `KGSL_CMDBATCH_PWR_CONSTRAINT` flags via a branchless, PGO-safe path *(overridable via `=1` or `=0`)*.
-- **Clean zero-mismatch PGO refresh (`0` warnings across `7,818` functions / `1.12B` counts):** Fixed `tu_pgo_flush.py` with a `noinline` helper so `kgsl_queue_submit` preserves its CFG hash, added a strict CI PGO freshness gate, and recorded fresh *BotW* + *Super Mario Odyssey* profiles.
+- **Clean PGO refresh (`1.12B` counts):** Fixed `tu_pgo_flush.py` with a `noinline` helper so `kgsl_queue_submit` preserves its CFG hash, added a strict CI PGO freshness gate, and recorded fresh *BotW* + *Super Mario Odyssey* profiles.
 - **Long-session stability hardening:** Full `kgsl_submit_reset()` on TLS submit slots, `64 KiB` cap on `push_set.mapped_ptr` reuse, upstream **Mesa `6bdce2d3`** (reserve Vulkan heap budget before allocating BO), **Mesa MR `!47634`** (partially-overlapping src/dst RA spilling fix), and **Mesa MR `!46706`** (`ir3_merge_regs` tied dst/src offset fix for SSBO/image atomics).
 
 ### Installation (Peanuts Native)

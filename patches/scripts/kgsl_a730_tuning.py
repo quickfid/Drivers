@@ -1,7 +1,7 @@
 from mesa_edit import replace
 
-# 1. Context creation: add configurable KGSL_CONTEXT_PWR_CONSTRAINT (TU_A730_PWR_CONSTRAINT=2|1|0, default 2),
-#    high game priority (5), and VK context type, with safe fallback.
+# 1. Lock-free 64-bit atomic userspace retired timestamp cache + configurable KGSL context creation
+#    (TU_A730_PWR_CONSTRAINT=2|1|0, default 2), game priority (5), VK context type, and safe fallback.
 replace(
     'src/freedreno/vulkan/tu_knl_kgsl.cc',
     '''static int
@@ -15,13 +15,95 @@ kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
 
    int ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
    if (ret)
-      return ret;''',
+      return ret;
+
+   queue->msm_queue_id = req.drawctxt_id;
+
+   return 0;
+}
+
+static void
+kgsl_submitqueue_close(struct tu_device *dev, struct tu_queue *queue)
+{
+   struct kgsl_drawctxt_destroy req = {
+      .drawctxt_id = queue->msm_queue_id,
+   };
+
+   safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_DESTROY, &req);
+}''',
     '''/* TU_A730_PWR_CONSTRAINT:
  *   "2" or "ctx" (default): context PWR_CONSTRAINT only (no per-batch DCVS hold)
  *   "1" or "full":          context + cmdbatch PWR_CONSTRAINT (legacy v1.0.60 behavior)
  *   "0" or "off":           both disabled (allow DCVS idle drop between frames)
  */
-static uint32_t g_kgsl_pwr_batch_flag = 0u;
+static std::atomic<uint32_t> g_kgsl_pwr_batch_flag { 0u };
+
+/* Lock-free retired timestamp cache per KGSL context_id (32 buckets, 256 B).
+ * Each 64-bit atomic packs:
+ *   bits [63:32] = ctx_id + 1u (0 = empty; KGSL_CONTEXT_ID_INVALID is 0xffffffff)
+ *   bits [31:0]  = retired_ts
+ * Single 64-bit atomic load/CAS guarantees zero torn reads and linearizable updates.
+ */
+static std::atomic<uint64_t> g_kgsl_retired_cache[32];
+
+static inline bool
+kgsl_ts_ge(uint32_t a, uint32_t b)
+{
+   return static_cast<int32_t>(a - b) >= 0;
+}
+
+static inline uint64_t
+kgsl_retired_pack(uint32_t ctx_id, uint32_t ts)
+{
+   return (static_cast<uint64_t>(ctx_id + 1u) << 32) | static_cast<uint64_t>(ts);
+}
+
+static inline bool
+kgsl_retired_cache_check(uint32_t ctx_id, uint32_t ts)
+{
+   if (unlikely(ctx_id == UINT32_MAX))
+      return false;
+   const uint64_t tag = static_cast<uint64_t>(ctx_id + 1u);
+   const uint64_t entry = g_kgsl_retired_cache[ctx_id & 31u].load(std::memory_order_acquire);
+   if ((entry >> 32) == tag)
+      return kgsl_ts_ge(static_cast<uint32_t>(entry), ts);
+   return false;
+}
+
+static inline void
+kgsl_retired_cache_update(uint32_t ctx_id, uint32_t ts)
+{
+   if (unlikely(ctx_id == UINT32_MAX))
+      return;
+   auto &slot = g_kgsl_retired_cache[ctx_id & 31u];
+   const uint64_t tag = static_cast<uint64_t>(ctx_id + 1u);
+   const uint64_t desired = kgsl_retired_pack(ctx_id, ts);
+   uint64_t expected = slot.load(std::memory_order_relaxed);
+   for (;;) {
+      if ((expected >> 32) == tag && kgsl_ts_ge(static_cast<uint32_t>(expected), ts))
+         return;
+      if (slot.compare_exchange_weak(expected, desired,
+                                     std::memory_order_release,
+                                     std::memory_order_relaxed))
+         return;
+   }
+}
+
+static inline void
+kgsl_retired_cache_invalidate(uint32_t ctx_id)
+{
+   if (unlikely(ctx_id == UINT32_MAX))
+      return;
+   auto &slot = g_kgsl_retired_cache[ctx_id & 31u];
+   const uint64_t tag = static_cast<uint64_t>(ctx_id + 1u);
+   uint64_t expected = slot.load(std::memory_order_relaxed);
+   while ((expected >> 32) == tag) {
+      if (slot.compare_exchange_weak(expected, 0ull,
+                                     std::memory_order_release,
+                                     std::memory_order_relaxed))
+         break;
+   }
+}
 
 static int
 kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
@@ -38,7 +120,6 @@ kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
          batch_pwr_flag = 0u;
       }
    }
-   g_kgsl_pwr_batch_flag = batch_pwr_flag;
 
    const uint32_t base_flags = KGSL_CONTEXT_SAVE_GMEM |
                                KGSL_CONTEXT_NO_GMEM_ALLOC |
@@ -56,76 +137,18 @@ kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
       ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
    }
    if (ret) {
+      batch_pwr_flag = 0u;
       req.flags = base_flags;
       ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
       if (ret)
          return ret;
-   }''',
-    'KGSL context: configurable 3-mode PWR_CONSTRAINT (2|1|0, default 2), game priority (5), and VK type',
-)
-
-# 2. Lock-free userspace retired timestamp cache per KGSL context_id (avoids redundant ioctls on fence/timeline polls).
-replace(
-    'src/freedreno/vulkan/tu_knl_kgsl.cc',
-    '''static void
-kgsl_submitqueue_close(struct tu_device *dev, struct tu_queue *queue)
-{
-   struct kgsl_drawctxt_destroy req = {
-      .drawctxt_id = queue->msm_queue_id,
-   };
-
-   safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_DESTROY, &req);
-}''',
-    '''struct kgsl_retired_ts_entry {
-   std::atomic<uint32_t> ctx_id { 0 };
-   std::atomic<uint32_t> retired_ts { 0 };
-   std::atomic<uint8_t> valid { 0 };
-};
-
-static kgsl_retired_ts_entry g_kgsl_retired_cache[16];
-
-static inline bool
-kgsl_ts_ge(uint32_t a, uint32_t b)
-{
-   return static_cast<int32_t>(a - b) >= 0;
-}
-
-static inline bool
-kgsl_retired_cache_check(uint32_t ctx_id, uint32_t ts)
-{
-   auto &slot = g_kgsl_retired_cache[ctx_id & 15u];
-   if (slot.valid.load(std::memory_order_acquire) &&
-       slot.ctx_id.load(std::memory_order_relaxed) == ctx_id) {
-      return kgsl_ts_ge(slot.retired_ts.load(std::memory_order_relaxed), ts);
    }
-   return false;
-}
 
-static inline void
-kgsl_retired_cache_update(uint32_t ctx_id, uint32_t ts)
-{
-   auto &slot = g_kgsl_retired_cache[ctx_id & 15u];
-   uint32_t cur_ctx = slot.ctx_id.load(std::memory_order_relaxed);
-   if (cur_ctx != ctx_id || !slot.valid.load(std::memory_order_relaxed)) {
-      slot.valid.store(0, std::memory_order_relaxed);
-      slot.ctx_id.store(ctx_id, std::memory_order_relaxed);
-      slot.retired_ts.store(ts, std::memory_order_relaxed);
-      slot.valid.store(1, std::memory_order_release);
-      return;
-   }
-   uint32_t cur = slot.retired_ts.load(std::memory_order_relaxed);
-   while (!kgsl_ts_ge(cur, ts)) {
-      if (slot.retired_ts.compare_exchange_weak(cur, ts, std::memory_order_relaxed))
-         break;
-   }
-}
+   g_kgsl_pwr_batch_flag.store(batch_pwr_flag, std::memory_order_relaxed);
+   kgsl_retired_cache_invalidate(req.drawctxt_id);
+   queue->msm_queue_id = req.drawctxt_id;
 
-static inline void
-kgsl_retired_cache_invalidate(uint32_t ctx_id)
-{
-   auto &slot = g_kgsl_retired_cache[ctx_id & 15u];
-   if (slot.ctx_id.load(std::memory_order_relaxed) == ctx_id)
-      slot.valid.store(0, std::memory_order_release);
+   return 0;
 }
 
 static void
@@ -137,10 +160,12 @@ kgsl_submitqueue_close(struct tu_device *dev, struct tu_queue *queue)
    };
 
    safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_DESTROY, &req);
+   kgsl_retired_cache_invalidate(queue->msm_queue_id);
 }''',
-    'Add lock-free userspace retired timestamp cache and invalidate on queue close',
+    'KGSL context: atomic 64-bit retired TS cache + configurable 3-mode PWR_CONSTRAINT (2|1|0, default 2), game priority (5), VK type',
 )
 
+# 2. Check and update lock-free 64-bit retired timestamp cache in poll/wait paths.
 replace(
     'src/freedreno/vulkan/tu_knl_kgsl.cc',
     '''static VkResult
@@ -222,21 +247,7 @@ wait_timestamp_safe(struct tu_device *device, unsigned int context_id, unsigned 
          kgsl_retired_cache_update(context_id, timestamp);
          return VK_SUCCESS;
       }''',
-    'Use lock-free userspace retired timestamp cache in kgsl_poll_timestamp and wait_timestamp_safe',
-)
-
-replace(
-    'src/freedreno/vulkan/tu_knl_kgsl.cc',
-    '''   case KGSL_SYNCOBJ_STATE_TS: {
-      return wait_timestamp_safe(device, s->queue->msm_queue_id, s->timestamp, abs_timeout_ns);
-   }''',
-    '''   case KGSL_SYNCOBJ_STATE_TS: {
-      VkResult res = wait_timestamp_safe(device, s->queue->msm_queue_id, s->timestamp, abs_timeout_ns);
-      if (res == VK_SUCCESS)
-         s->state = KGSL_SYNCOBJ_STATE_SIGNALED;
-      return res;
-   }''',
-    'Promote completed KGSL TS syncobj to SIGNALED to skip future waits',
+    'Use lock-free 64-bit userspace retired timestamp cache in kgsl_poll_timestamp and wait_timestamp_safe',
 )
 
 # 3. Zero-alloc thread-local submit slot in kgsl_submit_create / kgsl_submit_finish.
@@ -329,12 +340,13 @@ kgsl_submit_finish(struct tu_device *device,
     'Zero-alloc thread-local submit slot with full kgsl_submit_reset()',
 )
 
-# 4. Set configurable KGSL_CMDBATCH_PWR_CONSTRAINT on GPU command batch submit (branchless, preserves PGO).
+# 4. Set configurable KGSL_CMDBATCH_PWR_CONSTRAINT on GPU command batch submit (branchless, atomic load).
 replace(
     'src/freedreno/vulkan/tu_knl_kgsl.cc',
     '''      struct kgsl_gpu_command req = {
          .flags = KGSL_CMDBATCH_SUBMIT_IB_LIST,''',
     '''      struct kgsl_gpu_command req = {
-         .flags = KGSL_CMDBATCH_SUBMIT_IB_LIST | g_kgsl_pwr_batch_flag,''',
-    'Set configurable KGSL_CMDBATCH_PWR_CONSTRAINT on GPU command batch submit (branchless)',
+         .flags = KGSL_CMDBATCH_SUBMIT_IB_LIST |
+                  g_kgsl_pwr_batch_flag.load(std::memory_order_relaxed),''',
+    'Set configurable KGSL_CMDBATCH_PWR_CONSTRAINT on GPU command batch submit (branchless, atomic)',
 )
