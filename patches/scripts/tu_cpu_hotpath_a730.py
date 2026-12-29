@@ -240,12 +240,14 @@ tu_CmdBindVertexBuffers2(VkCommandBuffer commandBuffer,
    cmd->state.dirty |= TU_CMD_DIRTY_VERTEX_BUFFERS;
 }"""
 
-CS_ANCHOR = """   tu_cs_init(&cmd_buffer->draw_cs, device, TU_CS_MODE_GROW, 4096, "draw cs");
+CS_ANCHOR = """   tu_cs_init_ib1(&cmd_buffer->cs, device, TU_CS_MODE_GROW, 4096, "cmd cs");
+   tu_cs_init(&cmd_buffer->draw_cs, device, TU_CS_MODE_GROW, 4096, "draw cs");
    tu_cs_init(&cmd_buffer->tile_store_cs, device, TU_CS_MODE_GROW, 2048, "tile store cs");
    tu_cs_init(&cmd_buffer->draw_epilogue_cs, device, TU_CS_MODE_GROW, 4096, "draw epilogue cs");
    tu_cs_init(&cmd_buffer->sub_cs, device, TU_CS_MODE_SUB_STREAM, 2048, "draw sub cs");"""
 
-CS_REPLACE = """   tu_cs_init(&cmd_buffer->draw_cs, device, TU_CS_MODE_GROW, 8192, "draw cs");
+CS_REPLACE = """   tu_cs_init_ib1(&cmd_buffer->cs, device, TU_CS_MODE_GROW, 16384, "cmd cs");
+   tu_cs_init(&cmd_buffer->draw_cs, device, TU_CS_MODE_GROW, 16384, "draw cs");
    tu_cs_init(&cmd_buffer->tile_store_cs, device, TU_CS_MODE_GROW, 2048, "tile store cs");
    tu_cs_init(&cmd_buffer->draw_epilogue_cs, device, TU_CS_MODE_GROW, 4096, "draw epilogue cs");
    tu_cs_init(&cmd_buffer->sub_cs, device, TU_CS_MODE_SUB_STREAM, 8192, "draw sub cs");"""
@@ -889,7 +891,7 @@ def main() -> None:
     patch_file(Path("src/freedreno/vulkan/tu_cmd_buffer.cc"), [
         (CMD_ANCHOR, CMD_REPLACE, "tu_push_descriptor_set inline fast-path"),
         (VB_ANCHOR, VB_REPLACE, "tu_CmdBindVertexBuffers2 redundant-bind elision"),
-        (CS_ANCHOR, CS_REPLACE, "larger initial draw_cs/sub_cs chunks (32 KB)"),
+        (CS_ANCHOR, CS_REPLACE, "targeted initial cmd->cs/draw_cs (64 KB) and sub_cs (32 KB)"),
         (RESET_RP_ANCHOR, RESET_RP_REPLACE, "guard patchpoints_ctx/fdm clear in tu_reset_render_pass"),
         (BEGIN_CB_FDM_ANCHOR, BEGIN_CB_FDM_REPLACE, "remove eager patchpoints_ctx alloc in tu_BeginCommandBuffer"),
         (BEGIN_RP2_FDM_ANCHOR, BEGIN_RP2_FDM_REPLACE, "remove eager patchpoints_ctx alloc in tu_CmdBeginRenderPass2"),

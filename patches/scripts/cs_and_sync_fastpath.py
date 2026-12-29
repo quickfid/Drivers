@@ -1,8 +1,8 @@
 from mesa_edit import replace
 
 # Fast-path in kgsl_syncobj_merge() for 0 or 1 wait semaphore (~95% of Peanuts Native submits).
-# (32 KiB initial draw_cs/sub_cs sizing is handled cleanly in tu_cpu_hotpath_a730.py without
-#  conflicting with tu/0003-tu-release-oversized-cs-bos-on-reset.patch.)
+# (Targeted 64 KiB initial cmd->cs/draw_cs and 32 KiB sub_cs sizing is handled cleanly in
+#  tu_cpu_hotpath_a730.py without conflicting with tu/0003-tu-release-oversized-cs-bos-on-reset.patch.)
 replace(
     'src/freedreno/vulkan/tu_knl_kgsl.cc',
     '''static VkResult
