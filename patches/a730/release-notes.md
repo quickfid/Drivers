@@ -9,11 +9,11 @@
 | `@NOLTO_ZIP@` | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
 | `@NOLTO_NOPGO_ZIP@` | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
-## Что исправлено в v@VERSION@ (полный аудит драйвера)
+## Что исправлено в v@VERSION@ (полный аудит драйвера + точечный CS 64 КБ)
 
+- **Точечный размер командных буферов (`tu_cmd_buffer.cc`):** `cmd->cs` (IB1) и `draw_cs` получают стартовые `64 КБ` (`16384` dwords) напрямую через `initial_size` (при `32 КБ` для `sub_cs` и без раздувания мелких потоков `tile_store_cs`/`autotune` и конфликта с `tu/0003`) — возвращает `part submits` к ~`19–20 мкс` и убирает лишние доаллокации BO / вытеснения энкодера на старте.
 - **Компилятор `ir3_opt_absneg` (MR `!37924`):** исправлена ошибка проталкивания `-x`/`|x|` через `SAT` (`clamp(0,1)`) и инверсии знака на `-|op(a,b)|` (строгий порядок `FABS → FNEG` с проверкой `ir3_valid_flags()` и `uses == 1`) — исключает искажение шейдерной математики.
 - **Синхронизация KGSL (`tu_knl_kgsl.cc`):** убрана небезопасная неатомарная запись `s->state = SIGNALED` в `kgsl_syncobj_wait()`; кэш завершённых GPU timestamps переведён на единый 64-битный `std::atomic<uint64_t>[32]` с CAS-инвалидацией при создании/закрытии контекста и атомарным `g_kgsl_pwr_batch_flag`.
-- **Командные буферы (`tu_cs.cc`):** убран конфликтный глобальный минимум `64 КБ` для всех мелких `TU_CS_MODE_GROW` потоков (прекращает лишние переаллокации на 5-dword стримах автотюнера и сохраняет 32 КБ для `draw_cs`/`sub_cs`); сохранён fast-path в `kgsl_syncobj_merge()`.
 - **Dynamic Rendering Local Read (`tu_cmd_buffer.cc`):** `vkCmdSetRenderingInputAttachmentIndicesKHR` теперь сразу переизлучает input-аттачменты и снимает `input_attachments_pending` (корректная работа с secondary command buffers).
 - **Кэш шейдеров и Wave128:** `TU_UBO_SUBVEC4_LDC=1` добавлен в ключ кэша `tu_device_get_cache_uuid()` (с атомарным чтением env); `ir3_wave128_preamble` синхронизирован с условиями `Wave64` (`IR3_SINGLE_ONLY`, `IR3_DBG_THREAD64`, малые compute workgroup); убран нестандартный флаг сборки `-fmerge-all-constants`.
 
