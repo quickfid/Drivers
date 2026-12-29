@@ -1,0 +1,107 @@
+Subject: tu/kgsl: implement vk_device::copy_sync_payloads for zero-submit present
+SPDX-License-Identifier: GPL-3.0-only
+
+Implement vk_device::copy_sync_payloads on KGSL by merging wait syncobjs
+and duplicating the merged payload into each signal syncobj. This allows
+Android WSI present to export the acquire/release fence without an empty
+QueueSubmit2 round-trip. Handle wait_count == 0 cleanly and avoid VLAs.
+
+Origin: davdxpx/peanuts-turnip (0002-kgsl-zero-submit-present.patch).
+---
+diff --git a/src/freedreno/vulkan/tu_knl_kgsl.cc b/src/freedreno/vulkan/tu_knl_kgsl.cc
+index dcd675a..19dc9f0 100644
+--- a/src/freedreno/vulkan/tu_knl_kgsl.cc
++++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
+@@ -1923,10 +1923,92 @@ kgsl_device_get_calibrated_timestamps(struct tu_device *dev,
+    return VK_SUCCESS;
+ }
+ 
++static VkResult
++kgsl_copy_sync_payloads(struct vk_device *device,
++                        uint32_t wait_count,
++                        const struct vk_sync_wait *waits,
++                        uint32_t signal_count,
++                        const struct vk_sync_signal *signals)
++{
++   struct tu_device *dev = container_of(device, struct tu_device, vk);
++
++   if (signal_count == 0)
++      return VK_SUCCESS;
++
++   struct kgsl_syncobj merged;
++   VkResult result = VK_SUCCESS;
++   if (wait_count == 0) {
++      kgsl_syncobj_init(&merged, true);
++   } else {
++      const struct kgsl_syncobj *wait_syncs_stack[16];
++      const struct kgsl_syncobj **wait_syncs = wait_syncs_stack;
++      if (wait_count > 16) {
++         wait_syncs = static_cast<const struct kgsl_syncobj **>(
++            malloc(sizeof(*wait_syncs) * wait_count));
++         if (!wait_syncs)
++            return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
++      }
++      for (uint32_t i = 0; i < wait_count; i++) {
++         assert(waits[i].sync->type == &vk_kgsl_sync_type);
++         wait_syncs[i] = &container_of(waits[i].sync, struct vk_kgsl_syncobj, vk)->syncobj;
++      }
++      result = kgsl_syncobj_merge(dev, wait_syncs, wait_count, &merged);
++      if (wait_syncs != wait_syncs_stack)
++         free(wait_syncs);
++      if (result != VK_SUCCESS)
++         return result;
++   }
++
++   if (signal_count == 1) {
++      assert(signals[0].sync->type == &vk_kgsl_sync_type);
++      struct kgsl_syncobj *dst =
++         &container_of(signals[0].sync, struct vk_kgsl_syncobj, vk)->syncobj;
++      kgsl_syncobj_reset(dst);
++      *dst = merged;
++      return VK_SUCCESS;
++   }
++
++   struct kgsl_syncobj copies_stack[16];
++   struct kgsl_syncobj *copies = copies_stack;
++   if (signal_count > 16) {
++      copies = static_cast<struct kgsl_syncobj *>(
++         malloc(sizeof(*copies) * signal_count));
++      if (!copies) {
++         kgsl_syncobj_destroy(&merged);
++         return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
++      }
++   }
++   for (uint32_t i = 0; i < signal_count; i++) {
++      assert(signals[i].sync->type == &vk_kgsl_sync_type);
++      result = kgsl_syncobj_dup(dev, &merged, &copies[i]);
++      if (result != VK_SUCCESS) {
++         for (uint32_t j = 0; j < i; j++)
++            kgsl_syncobj_destroy(&copies[j]);
++         if (copies != copies_stack)
++            free(copies);
++         kgsl_syncobj_destroy(&merged);
++         return result;
++      }
++   }
++
++   for (uint32_t i = 0; i < signal_count; i++) {
++      struct kgsl_syncobj *dst =
++         &container_of(signals[i].sync, struct vk_kgsl_syncobj, vk)->syncobj;
++      kgsl_syncobj_reset(dst);
++      *dst = copies[i];
++   }
++
++   if (copies != copies_stack)
++      free(copies);
++   kgsl_syncobj_destroy(&merged);
++   return VK_SUCCESS;
++}
++
+ static VkResult
+ kgsl_device_init(struct tu_device *dev)
+ {
+    dev->fd = dev->physical_device->local_fd;
++   dev->vk.copy_sync_payloads = kgsl_copy_sync_payloads;
+    return VK_SUCCESS;
+ }
+ 

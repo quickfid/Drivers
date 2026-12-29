@@ -35,6 +35,8 @@ class A730PackageTest(unittest.TestCase):
         self.assertEqual(meta['libraryName'], LIBRARY)
         self.assertEqual(meta['driverVersion'], '1.1')
         self.assertEqual(meta['author'], 'quickfid')
+        self.assertTrue(meta['supportsQueryWaitSkip'])
+        self.assertTrue(meta['supportsHostPtrImport'])
         self.assertNotIn('DD-Turnip', meta['name'])
         self.assertIn(mesa_commit()[:10], meta['description'])
         self.assertIn('https://github.com/o/r/tree/abc', files['NOTICE'].decode())

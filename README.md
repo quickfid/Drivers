@@ -1,6 +1,6 @@
 # Turnip A730
 
-👉 **[Download Latest Release — Turnip A730 v1.1.2](https://github.com/quickfid/Drivers/releases/latest)**
+👉 **[Download Latest Release — Turnip A730 v1.1.3](https://github.com/quickfid/Drivers/releases/latest)**
 
 <details open>
 <summary><b>🇷🇺 Русский</b></summary>
@@ -19,10 +19,10 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 | Файл | LTO | PGO | Для каких устройств и задач |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.2.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(PGO: BotW + Mario, горячие функции 100%)* |
-| **`Turnip-A730-v1.1.2-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.2-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
-| **`Turnip-A730-v1.1.2-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
+| **`Turnip-A730-v1.1.3.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(PGO: BotW + Mario, горячие функции 100%)* |
+| **`Turnip-A730-v1.1.3-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.3-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
+| **`Turnip-A730-v1.1.3-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
 > Не поддерживаются: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(нет `ARMv8.5-A`)* и **SD 8 Elite** *(Adreno 830)*.
 
@@ -32,7 +32,7 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 **The Legend of Zelda: Breath of the Wild** *(30 к/с — сравнение в строго одинаковых тяжёлых сценах `≥ 3800 draws` без троттлинга + долгий прогон)*
 
-| Показатель | `Turnip P1-Fix` | `v1.0.59` | **Серия `v1.1` / `v1.1.2`** |
+| Показатель | `Turnip P1-Fix` | `v1.0.59` | **Серия `v1.1` / `v1.1.2+`** |
 | :--- | :--- | :--- | :--- |
 | **FPS в тяжёлых сценах (`≥ 3800 draws`)** | `29.30` к/с | `30.20` к/с | **`30.21` к/с** |
 | **`vkQueueSubmit` (драйвер / 1 вызов)** | `0.89 мс` *(37.7 мкс)* | `0.68 мс` *(22.4 мкс)* | **`0.65 мс` *(21.6 мкс, `41 124` такта — `-9.7%` к v1.0.59)*** |
@@ -47,7 +47,7 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 **Super Mario Odyssey** *(60 к/с, 10 мин)*
 
-| Показатель | `v1.0.45` | **`v1.0.59` / `v1.1.2`** |
+| Показатель | `v1.0.45` | **`v1.0.59` / `v1.1.2+`** |
 | :--- | :--- | :--- |
 | **Средний FPS** | `60.2–60.3` к/с | **`60.22` к/с** *(1% Low `49.38`)* |
 | **Пропуски кадров** | `28–48` | **`19` (-32…60%)** |
@@ -55,7 +55,15 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 | **Полный цикл кадра (`p90`)** | `16.30–16.95 мс` | **`15.80 мс` (-0.50…1.15 мс)** |
 | **Среднее потребление / пик SoC** | — | **`3.28 Вт` / `64 °C`** *(0% троттлинга)* |
 
-### Что нового в `v1.1.2` (полный аудит + точечный CS 64 КБ)
+### Что нового в `v1.1.3` (патчи KGSL, OQ, compute dedup и A7xx RB)
+
+- **Zero-submit present (`tu_knl_kgsl.cc`):** `vk_device::copy_sync_payloads` убирает пустой `QueueSubmit2` на каждом `vkQueuePresentKHR` (в паре с 0/1-wait fast-path в `kgsl_syncobj_merge`).
+- **`VK_EXT_external_memory_host` (`tu_knl_kgsl.cc` / `tu_device.cc`):** KGSL userptr import (`meta.json: "supportsHostPtrImport": true`) с корректным учётом бюджета кучи Vulkan (`tu_add_to_heap` под патч `0018`, отключается через `TU_HOST_PTR_IMPORT=0`).
+- **Батчинг `TU_OQ_WFI=2` и быстрый 32-битный OQ copy (`tu_query_pool.cc` / `tu_cmd_buffer.cc`):** отложенный WFI occlusion queries до конца рендер-пасса (`meta.json: "supportsQueryWaitSkip": true` для Peanuts Native / `core-v2`) + копирование 32-битных OQ одним резервом CS.
+- **Дедупликация compute-состояния (`tu_cmd_buffer.cc`):** пропуск повторной отправки одинакового compute state IB через PGO-безопасный `noinline`-помощник (`100%` совпадение всех горячих функций).
+- **A7xx BR-only защита RB-регистров (`tu_cmd_buffer.cc`):** `RB_CCU_CNTL` и `0x8e00..0x8eff` выполняются только в потоке BR — убирает AHB bus error на A7xx (включая Adreno 740 в `-noPGO`).
+
+### Что было исправлено в `v1.1.2` (полный аудит + точечный CS 64 КБ)
 
 - **Точечный размер командных буферов (`tu_cmd_buffer.cc`):** `cmd->cs` (IB1) и `draw_cs` получают стартовые `64 КБ` (`16384` dwords) напрямую через `initial_size` (при `32 КБ` для `sub_cs` и без раздувания мелких потоков `tile_store_cs`/`autotune` и конфликта с `tu/0003`) — возвращает `part submits` к ~`19–20 мкс` и убирает лишние доаллокации BO и вытеснения энкодера на старте.
 - **Компилятор `ir3_opt_absneg` (MR `!37924`):** закрыт баг проталкивания `-x`/`|x|` через `SAT` (`clamp(0,1)`) и инверсии знака на `-|op(a,b)|` (строгий порядок `FABS → FNEG`, проверка `ir3_valid_flags()` и `uses == 1`).
@@ -126,10 +134,10 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 | File | LTO | PGO | Best For |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.2.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh PGO: BotW + Mario, 100% hot-function match)* |
-| **`Turnip-A730-v1.1.2-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.2-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
-| **`Turnip-A730-v1.1.2-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
+| **`Turnip-A730-v1.1.3.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh PGO: BotW + Mario, 100% hot-function match)* |
+| **`Turnip-A730-v1.1.3-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.3-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
+| **`Turnip-A730-v1.1.3-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
 
 > Not supported: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(no `ARMv8.5-A`)* and **SD 8 Elite** *(Adreno 830)*.
 
@@ -139,7 +147,7 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 **The Legend of Zelda: Breath of the Wild** *(30 fps — strictly matched unthrottled heavy scenes `≥ 3800 draws` + endurance run)*
 
-| Metric | `Turnip P1-Fix` | `v1.0.59` | **`v1.1` / `v1.1.2`** |
+| Metric | `Turnip P1-Fix` | `v1.0.59` | **`v1.1` / `v1.1.2+`** |
 | :--- | :--- | :--- | :--- |
 | **Heavy-scene FPS (`≥ 3800 draws`)** | `29.30` fps | `30.20` fps | **`30.21` fps** |
 | **`vkQueueSubmit` (driver / call)** | `0.89 ms` *(37.7 us)* | `0.68 ms` *(22.4 us)* | **`0.65 ms` *(21.6 us, `41,124` cyc — `-9.7%` vs v1.0.59)*** |
@@ -154,7 +162,7 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 **Super Mario Odyssey** *(60 fps, 10 min)*
 
-| Metric | `v1.0.45` | **`v1.0.59` / `v1.1.2`** |
+| Metric | `v1.0.45` | **`v1.0.59` / `v1.1.2+`** |
 | :--- | :--- | :--- |
 | **Average FPS** | `60.2–60.3` fps | **`60.22` fps** *(1% Low `49.38`)* |
 | **Dropped frames** | `28–48` | **`19` (-32–60%)** |
@@ -162,7 +170,15 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 | **Full frame pipeline (`p90`)** | `16.30–16.95 ms` | **`15.80 ms` (-0.50–1.15 ms)** |
 | **Average power / peak SoC** | — | **`3.28 W` / `64 °C`** *(0% throttling)* |
 
-### What's New in `v1.1.2` (Full Audit + Targeted 64 KiB CS)
+### What's New in `v1.1.3` (KGSL, OQ, Compute Dedup & A7xx RB Patches)
+
+- **Zero-submit present (`tu_knl_kgsl.cc`):** Implements `vk_device::copy_sync_payloads` to eliminate the empty `QueueSubmit2` round-trip on every `vkQueuePresentKHR` (paired with our 0/1-wait `kgsl_syncobj_merge` fast-path).
+- **`VK_EXT_external_memory_host` (`tu_knl_kgsl.cc` / `tu_device.cc`):** Adds KGSL userptr import (`meta.json: "supportsHostPtrImport": true`) with proper Vulkan heap budget accounting (`tu_add_to_heap` for patch `0018`; opt-out via `TU_HOST_PTR_IMPORT=0`).
+- **`TU_OQ_WFI=2` batched barriers & fast 32-bit OQ copy (`tu_query_pool.cc` / `tu_cmd_buffer.cc`):** Defers occlusion-query WFI barriers until render-pass end (`meta.json: "supportsQueryWaitSkip": true` for Peanuts Native / `core-v2`) plus single-reservation contiguous 32-bit OQ copies.
+- **Compute pipeline state dedup (`tu_cmd_buffer.cc`):** Skips redundant identical compute state IB emissions via a PGO-safe `noinline` helper preserving 100% hot-function PGO match.
+- **A7xx BR-only RB static config guard (`tu_cmd_buffer.cc`):** Guards `RB_CCU_CNTL` and `0x8e00..0x8eff` with `CP_COND_REG_EXEC(THREAD_MODE | BR)` to eliminate AHB bus error interrupts on A7xx (including Adreno 740 in `-noPGO`).
+
+### Fixed in `v1.1.2` (Full Audit + Targeted 64 KiB CS)
 
 - **Targeted command stream sizing (`tu_cmd_buffer.cc`):** Sized `cmd->cs` (IB1) and `draw_cs` directly to `64 KiB` (`16384` dwords) via `initial_size` (keeping `32 KiB` for `sub_cs` and leaving small streams untouched so `tu/0003` never thrashes) — restores ~`19–20 us` `part submits` and eliminates cold-start BO reallocs / encoder preemptions.
 - **`ir3_opt_absneg` compiler fix (MR `!37924`):** Guarded `SAT` (`clamp(0,1)`) / `repeat` / multi-use instructions, fixed `FABS → FNEG` ordering to prevent sign inversion on `-|op(a,b)|`, and validated modifier support via `ir3_valid_flags()`.
@@ -185,4 +201,4 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 ---
 
-**Credits:** [Mesa / Freedreno / Turnip](https://gitlab.freedesktop.org/mesa/mesa) · [Droid-Deck/Drivers](https://github.com/Droid-Deck/Drivers) · ARMSX2 Turnip (Brian Degenhardt) · Leb-Sun · [faux123](https://github.com/faux123/turnip-faux123-driver) · Qualcomm · Igalia
+**Credits:** [Mesa / Freedreno / Turnip](https://gitlab.freedesktop.org/mesa/mesa) · [Droid-Deck/Drivers](https://github.com/Droid-Deck/Drivers) · [davdxpx/peanuts-turnip](https://github.com/davdxpx/peanuts-turnip) · ARMSX2 Turnip (Brian Degenhardt) · Leb-Sun · [faux123](https://github.com/faux123/turnip-faux123-driver) · Qualcomm · Igalia

@@ -30,6 +30,8 @@ def a730_files(version, mesa_version, library, api, licenses, repo, recipe, vari
     meta = adrenotools_meta(f'Turnip A730 v{version}{VARIANTS[variant][2]}',
                             f'Turnip for Adreno 730 (Snapdragon 8/8+ Gen 1), Mesa {mesa_version} ({commit[:10]})',
                             version, api, author='quickfid')
+    meta['supportsQueryWaitSkip'] = True
+    meta['supportsHostPtrImport'] = True
     lto_str = 'with' if variant.startswith('lto') else 'without'
     pgo_str = 'without' if variant.endswith('-nopgo') else 'with'
     notice = f'''{PREFIX}{version}{VARIANTS[variant][1]}

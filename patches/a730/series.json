@@ -414,5 +414,55 @@
     "ru": "Фикс ir3_merge_regs для связанных dst/src в атомарных операциях SSBO/image (Mesa MR !46706) — защита от падений и артефактов компилятора шейдеров",
     "added_after": "1.0.59",
     "kind": "stable"
+  },
+  {
+    "file": "a730/0021-tu-kgsl-zero-submit-present.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu/kgsl: implement vk_device::copy_sync_payloads for zero-submit Android WSI present (peanuts-turnip)",
+    "ru": "Zero-submit present на KGSL (copy_sync_payloads): убирает лишний пустой QueueSubmit2 на каждом кадре при выводе на экран",
+    "added_after": "1.1.2",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0022-tu-kgsl-host-ptr-import.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu/kgsl: implement VK_EXT_external_memory_host via KGSL userptr import with Vulkan heap budget accounting (peanuts-turnip)",
+    "ru": "Поддержка VK_EXT_external_memory_host через KGSL userptr import с учётом бюджета памяти Vulkan (zero-copy импорт буферов хоста, отключается через TU_HOST_PTR_IMPORT=0)",
+    "added_after": "1.1.2",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0023-tu-a7xx-br-only-rb-regs.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu/a7xx: guard RB static config registers (0x8e00..0x8eff and RB_CCU_CNTL) with CP_COND_REG_EXEC BR thread mode (peanuts-turnip)",
+    "ru": "Ограничение записи статических RB-регистров 0x8e00..0x8eff и RB_CCU_CNTL потоком BR на A7xx — убирает прерывания AHB bus error (особенно актуально для Adreno 740 в -noPGO сборке)",
+    "added_after": "1.1.2",
+    "kind": "stable"
+  },
+  {
+    "file": "a730/0024-tu-oq-batch-wfi-and-copy.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu/query: add TU_OQ_WFI=2 batched occlusion-query WFI barriers and fast contiguous 32-bit partial OQ copy (peanuts-turnip)",
+    "ru": "Поддержка TU_OQ_WFI=2 (отложенный WFI-барьер occlusion queries до конца рендер-пасса) и ускоренное копирование 32-битных OQ одним резервом CS",
+    "added_after": "1.1.2",
+    "kind": "perf"
+  },
+  {
+    "file": "scripts/tu_compute_state_dedup.py",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu: skip re-emitting identical bound compute shader state IB via PGO-safe noinline helper (peanuts-turnip)",
+    "ru": "Пропуск повторной отправки одинакового compute-состояния при vkCmdBindPipeline (PGO-безопасная реализация с сохранением 100% совпадения профиля)",
+    "added_after": "1.1.2",
+    "kind": "perf"
   }
 ]

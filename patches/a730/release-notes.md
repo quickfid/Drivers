@@ -9,16 +9,17 @@
 | `@NOLTO_ZIP@` | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
 | `@NOLTO_NOPGO_ZIP@` | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
-## Что исправлено в v@VERSION@ (полный аудит драйвера + точечный CS 64 КБ)
+## Что нового в v@VERSION@ (патчи KGSL, OQ, compute dedup и A7xx RB из peanuts-turnip)
 
-- **Точечный размер командных буферов (`tu_cmd_buffer.cc`):** `cmd->cs` (IB1) и `draw_cs` получают стартовые `64 КБ` (`16384` dwords) напрямую через `initial_size` (при `32 КБ` для `sub_cs` и без раздувания мелких потоков `tile_store_cs`/`autotune` и конфликта с `tu/0003`) — возвращает `part submits` к ~`19–20 мкс` и убирает лишние доаллокации BO / вытеснения энкодера на старте.
-- **Компилятор `ir3_opt_absneg` (MR `!37924`):** исправлена ошибка проталкивания `-x`/`|x|` через `SAT` (`clamp(0,1)`) и инверсии знака на `-|op(a,b)|` (строгий порядок `FABS → FNEG` с проверкой `ir3_valid_flags()` и `uses == 1`) — исключает искажение шейдерной математики.
-- **Синхронизация KGSL (`tu_knl_kgsl.cc`):** убрана небезопасная неатомарная запись `s->state = SIGNALED` в `kgsl_syncobj_wait()`; кэш завершённых GPU timestamps переведён на единый 64-битный `std::atomic<uint64_t>[32]` с CAS-инвалидацией при создании/закрытии контекста и атомарным `g_kgsl_pwr_batch_flag`.
-- **Dynamic Rendering Local Read (`tu_cmd_buffer.cc`):** `vkCmdSetRenderingInputAttachmentIndicesKHR` теперь сразу переизлучает input-аттачменты и снимает `input_attachments_pending` (корректная работа с secondary command buffers).
-- **Кэш шейдеров и Wave128:** `TU_UBO_SUBVEC4_LDC=1` добавлен в ключ кэша `tu_device_get_cache_uuid()` (с атомарным чтением env); `ir3_wave128_preamble` синхронизирован с условиями `Wave64` (`IR3_SINGLE_ONLY`, `IR3_DBG_THREAD64`, малые compute workgroup); убран нестандартный флаг сборки `-fmerge-all-constants`.
+- **Zero-submit present (`tu_knl_kgsl.cc`):** добавлен `vk_device::copy_sync_payloads` — Android WSI больше не делает лишний пустой `QueueSubmit2` на каждом кадре при выводе изображения (в связке с нашим 0/1-wait fast-path в `kgsl_syncobj_merge`).
+- **`VK_EXT_external_memory_host` (`tu_knl_kgsl.cc` / `tu_device.cc`):** поддержка KGSL userptr import (`IOCTL_KGSL_GPUOBJ_IMPORT`, `meta.json: "supportsHostPtrImport": true`) с корректным учётом бюджета кучи Vulkan (`tu_add_to_heap` под наш патч `0018`, отключается через `TU_HOST_PTR_IMPORT=0`).
+- **Батчинг `TU_OQ_WFI=2` и быстрое копирование OQ (`tu_query_pool.cc` / `tu_cmd_buffer.cc`):** отложенный WFI-барьер occlusion queries до конца рендер-пасса (`meta.json: "supportsQueryWaitSkip": true` для Peanuts Native / `core-v2`) + быстрое копирование 32-битных OQ одним резервом командного буфера.
+- **Дедупликация compute-состояния (`tu_cmd_buffer.cc`):** пропуск повторной отправки одинакового compute state IB при `vkCmdBindPipeline`, реализованный через `noinline`-помощник со **100% сохранением PGO-профиля** всех горячих функций.
+- **A7xx BR-only защита RB-регистров (`tu_cmd_buffer.cc`):** `RB_CCU_CNTL` и `0x8e00..0x8eff` обёрнуты в `CP_COND_REG_EXEC(THREAD_MODE | BR)` — убирает AHB bus error на A7xx (полезно в том числе для Adreno 740 в `-noPGO` сборке).
 
-## Основные изменения с v@BASE@ (включая v1.1)
+## Основные изменения серии v1.1 (включая v1.1.2)
 
+- **Полный аудит v1.1.2 + точечный CS 64 КБ:** стартовые `64 КБ` для `cmd->cs`/`draw_cs` (32 КБ для `sub_cs`), фиксы `ir3_opt_absneg` (`SAT`/`FABS→FNEG`), 64-битный lock-free кэш GPU timestamps, `vkCmdSetRenderingInputAttachmentIndicesKHR` и ключ кэша для `TU_UBO_SUBVEC4_LDC=1`.
 - **Режим питания KGSL `TU_A730_PWR_CONSTRAINT=2` по умолчанию:** оставляет контекстный `KGSL_CONTEXT_PWR_CONSTRAINT` и убирает избыточный per-batch `KGSL_CMDBATCH_PWR_CONSTRAINT` на каждом из ~55 сабмитов/кадр (переменные вбивать не нужно; при желании можно переключить на `=1` или `=0`).
 - **Свежий чистый PGO-профиль (BotW + Super Mario Odyssey):** `1.12 млрд` счётчиков, исправлен `noinline`-хук `tu_pgo_flush.py` и добавлен строгий CI-гейт свежести PGO по всем горячим функциям — в тяжёлых сценах BotW такты CPU на `vkQueueSubmit` снижены на **−10…12%**, `passes` ускорены до **`2.23 мкс`**, `part submits` до **`19.0 мкс`**, `rec → GPU p90` до **`27.15 мс`**.
 - **Стабильность в долгих сессиях:** полный сброс TLS-слота `kgsl_submit_reset()`, потолок `64 КБ` на переиспользование `push_set.mapped_ptr`, апстрим-фиксы **Mesa `6bdce2d3`** (резерв бюджета памяти до аллокации BO), **Mesa MR `!47634`** (частичное перекрытие при спиллинге) и **Mesa MR `!46706`** (`ir3_merge_regs` для связанных регистров в атомиках).

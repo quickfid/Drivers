@@ -1,0 +1,128 @@
+Subject: tu/query: add TU_OQ_WFI=2 batched barrier and tight 32-bit OQ copy
+SPDX-License-Identifier: GPL-3.0-only
+
+When TU_OQ_WFI=2 is set, defer per-query counter barriers inside render
+passes until render-pass end or before global draw predication, keeping
+the upstream RB_DONE_TS availability ordering intact. Default remains 0
+(per-query barrier). Also fast-path contiguous partial 32-bit occlusion
+query copies with a single CS reservation.
+
+Origin: davdxpx/peanuts-turnip (0001-oq-batch-wfi-and-copy.patch), with
+thread-safe C++ magic-static option init.
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index febf0fa..7735c97 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -4376,6 +4376,15 @@ tu_cmd_render(struct tu_cmd_buffer *cmd_buffer,
+    else
+       tu_cmd_render_tiles<CHIP>(cmd_buffer, rp_ctx, fdm_offsets);
+ 
++   if (cmd_buffer->state.rp.oq_pending_wfi) {
++      tu_cs_emit_wfi(&cmd_buffer->cs);
++      if (CHIP >= A8XX) {
++         tu_cs_emit_pkt7(&cmd_buffer->cs, CP_BARRIER, 1);
++         tu_cs_emit(&cmd_buffer->cs, 1);
++      }
++      cmd_buffer->state.rp.oq_pending_wfi = false;
++   }
++
+    tu_occlusion_query_render_end<CHIP>(cmd_buffer);
+ }
+ 
+@@ -6520,6 +6529,7 @@ tu_render_pass_state_merge(struct tu_cmd_buffer *cmd, const struct tu_render_pas
+    dst->has_prim_generated_query_in_rp |= src->has_prim_generated_query_in_rp;
+    dst->has_vtx_stats_query_in_rp |= src->has_vtx_stats_query_in_rp;
+    dst->has_zpass_done_sample_count_write_in_rp |= src->has_zpass_done_sample_count_write_in_rp;
++   dst->oq_pending_wfi |= src->oq_pending_wfi;
+    dst->disable_gmem |= src->disable_gmem;
+    dst->sysmem_single_prim_mode |= src->sysmem_single_prim_mode;
+    dst->lrz_disable_for_next_rp |= src->lrz_disable_for_next_rp;
+@@ -11153,6 +11163,15 @@ tu_CmdBeginConditionalRenderingEXT(VkCommandBuffer commandBuffer,
+    tu_cs_emit_pkt7(cs, CP_WAIT_MEM_WRITES, 0);
+    tu_cs_emit_pkt7(cs, CP_WAIT_FOR_ME, 0);
+ 
++   if (cmd->state.rp.oq_pending_wfi) {
++      tu_cs_emit_wfi(cs);
++      if (CHIP >= A8XX) {
++         tu_cs_emit_pkt7(cs, CP_BARRIER, 1);
++         tu_cs_emit(cs, 1);
++      }
++      cmd->state.rp.oq_pending_wfi = false;
++   }
++
+    tu_cs_emit_pkt7(cs, CP_DRAW_PRED_ENABLE_GLOBAL, 1);
+    tu_cs_emit(cs, 1);
+ 
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index 521ef52..e1c84cd 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -323,6 +323,7 @@ struct tu_render_pass_state
+    bool has_prim_generated_query_in_rp;
+    bool has_vtx_stats_query_in_rp;
+    bool has_zpass_done_sample_count_write_in_rp;
++   bool oq_pending_wfi;
+    bool disable_gmem;
+    bool sysmem_single_prim_mode;
+    bool lrz_disable_for_next_rp;
+diff --git a/src/freedreno/vulkan/tu_query_pool.cc b/src/freedreno/vulkan/tu_query_pool.cc
+index a982a57..5b63964 100644
+--- a/src/freedreno/vulkan/tu_query_pool.cc
++++ b/src/freedreno/vulkan/tu_query_pool.cc
+@@ -12,6 +12,7 @@
+ #include "nir/nir_builder.h"
+ #include "util/os_time.h"
+ #include "util/ralloc.h"
++#include "util/u_debug.h"
+ #include "vk_acceleration_structure.h"
+ #include "vk_util.h"
+ 
+@@ -874,6 +875,33 @@ emit_copy_query_pool_results(struct tu_cmd_buffer *cmdbuf,
+    /* Flush cache for the buffer to copy to. */
+    tu_emit_cache_flush<CHIP>(cmdbuf);
+ 
++   if (pool->vk.query_type == VK_QUERY_TYPE_OCCLUSION &&
++       !(flags & (VK_QUERY_RESULT_64_BIT |
++                  VK_QUERY_RESULT_WITH_AVAILABILITY_BIT |
++                  VK_QUERY_RESULT_WAIT_BIT)) &&
++       (flags & VK_QUERY_RESULT_PARTIAL_BIT) &&
++       stride == sizeof(uint32_t) &&
++       queryCount > 1) {
++      const uint32_t max_chunk = 512;
++      uint64_t dst_iova = vk_buffer_address(&buffer->vk, dstOffset);
++      for (uint32_t base = 0; base < queryCount; base += max_chunk) {
++         uint32_t chunk = MIN2(queryCount - base, max_chunk);
++         tu_cs_reserve(cs, chunk * 6);
++         for (uint32_t j = 0; j < chunk; j++) {
++            uint32_t i = base + j;
++            uint32_t query = firstQuery + i;
++            uint64_t result_iova = occlusion_query_iova(pool, query, result);
++            tu_cs_emit_pkt7(cs, CP_MEM_TO_MEM, 5);
++            tu_cs_emit(cs, 0);
++            tu_cs_emit_qw(cs, dst_iova + (uint64_t)i * sizeof(uint32_t));
++            tu_cs_emit_qw(cs, result_iova);
++         }
++      }
++      tu_flush_for_access<CHIP>(cmdbuf->device, &cmdbuf->state.cache,
++                                TU_ACCESS_CP_WRITE, TU_ACCESS_NONE);
++      return;
++   }
++
+    for (uint32_t i = 0; i < queryCount; i++) {
+       uint32_t query = firstQuery + i;
+       uint64_t available_iova = query_available_iova(pool, query);
+@@ -1573,7 +1601,12 @@ emit_occlusion_query_pause(struct tu_cmd_buffer *cmdbuf,
+                                        .write_accum_sample_count_diff = true).value);
+       tu_cs_emit_qw(cs, begin_iova);
+ 
+-      emit_counter_barrier<CHIP>(cs);
++      static const int64_t oq_wfi_mode = debug_get_num_option("TU_OQ_WFI", 0);
++
++      if (oq_wfi_mode == 2 && cmdbuf->state.pass && !cmdbuf->state.predication_active)
++         cmdbuf->state.rp.oq_pending_wfi = true;
++      else
++         emit_counter_barrier<CHIP>(cs);
+    }
+ }
+ 
