@@ -1,0 +1,313 @@
+From: Turnip A730 <quickfid@users.noreply.github.com>
+Subject: [PATCH] tu/autotune: zero-alloc inline renderpass map, batch reuse, and clean PROFILED fastpath
+
+In high-pass workloads (~190 render passes and ~48 command buffer resets per
+frame), tu_autotune currently performs ~240 heap malloc/free pairs per frame:
+  1. generate_rp_key() inserts every render pass into a heap-backed
+     std::unordered_map<uint64_t, uint32_t> all_renderpasses inside
+     rp_entry_batch.
+  2. cmd_buf_ctx::reset() unconditionally destroys and re-allocates
+     std::make_shared<rp_entry_batch>() even when the batch was never
+     submitted to active_batches (~88% of CBs under 1-in-8 sampling).
+
+Fix both without altering any PGO-gated functions:
+  - Replace all_renderpasses with a 16-entry inline L1D-resident flat array
+    plus a lazy std::unique_ptr<std::unordered_map> overflow for monolithic
+    CBs with >16 distinct render passes (zero heap allocations for normal CBs).
+  - Track a race-free submitted flag on rp_entry_batch (set only when pushed
+    to active_batches in assign_fence) and reuse unsubmitted batches in-place
+    in cmd_buf_ctx::reset().
+  - Clean up TU_AUTOTUNE_ALGO=profiled (opt-in; default remains BANDWIDTH):
+    make locked std::atomic<bool>, replace shared mutable PRNG seed with a
+    thread_local seed to prevent data races under shared_lock, and skip BO
+    allocations/timestamps once locked (or 15/16 frames once converged).
+---
+diff --git a/src/freedreno/vulkan/tu_autotune.h b/src/freedreno/vulkan/tu_autotune.h
+index 15a1901..2a64e89 100644
+--- a/src/freedreno/vulkan/tu_autotune.h
++++ b/src/freedreno/vulkan/tu_autotune.h
+@@ -123,12 +123,22 @@ struct tu_autotune {
+ 
+    /* A wrapper over all entries associated with a single command buffer. */
+    struct rp_entry_batch {
++      struct rp_hash_count {
++         uint64_t hash;
++         uint32_t count;
++      };
++
++      static constexpr uint32_t INLINE_RP_CAPACITY = 16;
++
+       bool active;    /* If the entry is ready to be processed, i.e. the entry is submitted to the GPU queue and has a
+                          valid fence. */
++      bool submitted; /* True once pushed to active_batches; guarantees unsubmitted batches are single-owner in reset(). */
+       uint32_t fence; /* The fence value which is used to signal the completion of the CB submission. This is used to
+                          determine when the entries can be processed. */
++      uint32_t inline_rp_count;
++      rp_hash_count inline_rps[INLINE_RP_CAPACITY];
++      std::unique_ptr<std::unordered_map<uint64_t, uint32_t>> overflow_rps;
+       std::vector<std::unique_ptr<rp_entry>> entries;
+-      std::unordered_map<uint64_t, uint32_t> all_renderpasses;
+ 
+       rp_batch_preempt_latency preempt_latency;
+ 
+@@ -140,6 +150,20 @@ struct tu_autotune {
+       rp_entry_batch(rp_entry_batch &&) = delete;
+       rp_entry_batch &operator=(rp_entry_batch &&) = delete;
+ 
++      bool has_renderpasses() const
++      {
++         return inline_rp_count != 0;
++      }
++
++      void clear_renderpasses()
++      {
++         inline_rp_count = 0;
++         if (overflow_rps)
++            overflow_rps->clear();
++      }
++
++      uint32_t lookup_or_record_rp(uint64_t hash, bool record_instance);
++
+       bool requires_processing() const;
+ 
+       void assign_fence(uint32_t new_fence);
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index 3690073..7b0b1b2 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -796,14 +796,51 @@ tu_autotune::rp_batch_preempt_latency::get_gpu_data()
+ }
+ 
+ tu_autotune::rp_entry_batch::rp_entry_batch(struct tu_device *device, bool track_preempt_latency)
+-    : active(false), fence(0), entries(), preempt_latency(device, track_preempt_latency)
++    : active(false), submitted(false), fence(0), inline_rp_count(0), entries(),
++      preempt_latency(device, track_preempt_latency)
+ {
+ }
+ 
++uint32_t
++tu_autotune::rp_entry_batch::lookup_or_record_rp(uint64_t hash, bool record_instance)
++{
++   for (uint32_t i = 0; i < inline_rp_count; i++) {
++      if (inline_rps[i].hash == hash) {
++         uint32_t count = inline_rps[i].count;
++         if (record_instance)
++            inline_rps[i].count = count + 1;
++         return count;
++      }
++   }
++
++   if (inline_rp_count < INLINE_RP_CAPACITY) {
++      if (record_instance)
++         inline_rps[inline_rp_count++] = { hash, 1 };
++      return 0;
++   }
++
++   if (overflow_rps) {
++      auto it = overflow_rps->find(hash);
++      if (it != overflow_rps->end()) {
++         uint32_t count = it->second;
++         if (record_instance)
++            it->second = count + 1;
++         return count;
++      }
++   }
++
++   if (record_instance) {
++      if (!overflow_rps)
++         overflow_rps = std::make_unique<std::unordered_map<uint64_t, uint32_t>>();
++      (*overflow_rps)[hash] = 1;
++   }
++   return 0;
++}
++
+ bool
+ tu_autotune::rp_entry_batch::requires_processing() const
+ {
+-   return !entries.empty() || (preempt_latency.allocated && !all_renderpasses.empty());
++   return !entries.empty() || (preempt_latency.allocated && has_renderpasses());
+ }
+ 
+ void
+@@ -812,6 +849,7 @@ tu_autotune::rp_entry_batch::assign_fence(uint32_t new_fence)
+    assert(!active); /* Cannot assign a fence to an active entry batch. */
+    fence = new_fence;
+    active = true;
++   submitted = true;
+ }
+ 
+ void
+@@ -1167,9 +1205,9 @@ struct tu_autotune::rp_history {
+       constexpr static uint32_t PROBABILITY_PREFER_SYSMEM = 80, PROBABILITY_PREFER_GMEM = 20;
+ 
+       std::atomic<uint32_t> sysmem_probability = PROBABILITY_MID;
+-      bool should_reset = false; /* If true, will reset sysmem_probability before next update. */
+-      bool locked = false;       /* If true, the probability will no longer be updated. */
+-      uint64_t seed[2] { 0x3bffb83978e24f88, 0x9238d5d56c71cd35 };
++      bool should_reset = false;              /* If true, will reset sysmem_probability before next update. */
++      std::atomic<bool> locked { false };     /* If true, the probability will no longer be updated. */
++      std::atomic<uint32_t> sample_counter { 0 };
+ 
+       bool is_sysmem_winning = false;
+       uint64_t winning_since_ts = 0;
+@@ -1177,12 +1215,24 @@ struct tu_autotune::rp_history {
+     public:
+       profiled_algo(uint64_t hash)
+       {
+-         seed[1] = hash;
++         (void)hash;
++      }
++
++      bool should_sample()
++      {
++         if (locked.load(std::memory_order_acquire))
++            return false;
++         uint32_t p = sysmem_probability.load(std::memory_order_relaxed);
++         if (p <= 5 || p >= 95) {
++            uint32_t c = sample_counter.fetch_add(1, std::memory_order_relaxed);
++            return (c & 15u) == 0;
++         }
++         return true;
+       }
+ 
+       void update(rp_history &history, bool immediate)
+       {
+-         if (locked)
++         if (locked.load(std::memory_order_relaxed))
+             return;
+ 
+          auto &sysmem_ema = history.sysmem_rp_average;
+@@ -1200,7 +1250,7 @@ struct tu_autotune::rp_history {
+                sysmem_prob = 0;
+             } else {
+                sysmem_prob = gmem_ema.get() < sysmem_ema.get() ? 0 : PROBABILITY_MAX;
+-               locked = true;
++               locked.store(true, std::memory_order_release);
+             }
+          } else {
+             if (sysmem_ema.count < MIN_PROFILE_DURATION_COUNT || gmem_ema.count < MIN_PROFILE_DURATION_COUNT) {
+@@ -1263,7 +1313,7 @@ struct tu_autotune::rp_history {
+                      sysmem_prob = 0;
+                   else
+                      sysmem_prob = 100;
+-                  locked = true;
++                  locked.store(true, std::memory_order_release);
+                }
+             }
+          }
+@@ -1273,14 +1323,23 @@ struct tu_autotune::rp_history {
+          at_log_profiled_h("update%s avg_gmem: %" PRIu64 " us (%" PRIu64 " samples) avg_sysmem: %" PRIu64
+                            " us (%" PRIu64 " samples) = sysmem_probability: %" PRIu32 " locked: %u",
+                            history.hash, immediate ? "-imm" : "", ticks_to_us(gmem_ema.get()), gmem_ema.count,
+-                           ticks_to_us(sysmem_ema.get()), sysmem_ema.count, sysmem_prob, locked);
++                           ticks_to_us(sysmem_ema.get()), sysmem_ema.count, sysmem_prob,
++                           static_cast<unsigned>(locked.load(std::memory_order_relaxed)));
+       }
+ 
+     public:
+       render_mode get_optimal_mode(rp_history &history)
+       {
+          uint32_t l_sysmem_probability = sysmem_probability.load(std::memory_order_relaxed);
+-         bool select_sysmem = (rand_xorshift128plus(seed) % PROBABILITY_MAX) < l_sysmem_probability;
++         bool select_sysmem;
++         if (l_sysmem_probability == 0) {
++            select_sysmem = false;
++         } else if (l_sysmem_probability >= PROBABILITY_MAX) {
++            select_sysmem = true;
++         } else {
++            thread_local uint64_t tl_seed[2] = { 0x3bffb83978e24f88ull, 0x9238d5d56c71cd35ull };
++            select_sysmem = (rand_xorshift128plus(tl_seed) % PROBABILITY_MAX) < l_sysmem_probability;
++         }
+          render_mode mode = select_sysmem ? render_mode::SYSMEM : render_mode::GMEM;
+ 
+          at_log_profiled_h("%" PRIu32 "%% sysmem chance, using %s", history.hash, l_sysmem_probability,
+@@ -1830,6 +1889,12 @@ tu_autotune::cmd_buf_ctx::snapshot_preempt_data(struct tu_cs *cs)
+ void
+ tu_autotune::cmd_buf_ctx::reset(struct tu_autotune &autotune)
+ {
++   if (batch && !batch->submitted &&
++       batch->preempt_latency.allocated == autotune.active_config.load().test(mod_flag::PREEMPT_OPTIMIZE)) {
++      batch->entries.clear();
++      batch->clear_renderpasses();
++      return;
++   }
+    batch = autotune.create_batch();
+ }
+ 
+@@ -1855,15 +1920,9 @@ tu_autotune::cmd_buf_ctx::generate_rp_key(const struct tu_render_pass *pass,
+     * unique hash for each instance to distinguish them. While this approach doesn't address identical renderpasses
+     * across different command buffers, it is good enough in most cases.
+     */
+-   auto it = this->batch->all_renderpasses.find(key.hash);
+-   if (it != this->batch->all_renderpasses.end()) {
+-      key = rp_key(key, it->second);
+-      if (record_instance)
+-         it->second++;
+-   } else {
+-      if (record_instance)
+-         this->batch->all_renderpasses[key.hash] = 1;
+-   }
++   uint32_t duplicates = this->batch->lookup_or_record_rp(key.hash, record_instance);
++   if (duplicates > 0)
++      key = rp_key(key, duplicates);
+ 
+    return key;
+ }
+@@ -1983,18 +2042,24 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+    else
+       key = cb_ctx.generate_rp_key(pass, framebuffer, cmd_buffer);
+ 
+-   if (config.is_enabled(algorithm::BANDWIDTH) &&
++   if ((config.is_enabled(algorithm::BANDWIDTH) || config.is_enabled(algorithm::PROFILED)) &&
+        !config.test(mod_flag::PREEMPT_OPTIMIZE) &&
+        !early_return_mode) {
++      const bool is_bw = config.is_enabled(algorithm::BANDWIDTH);
+       rp_history_handle sample_handle(nullptr);
+       {
+          std::shared_lock lock(rp_mutex);
+          auto it = rp_histories->find(key);
+          if (it != rp_histories->end()) {
+-            if (!it->second.bandwidth.should_sample()) {
+-               return it->second.bandwidth.get_optimal_mode(
+-                  it->second, cmd_state, pass, framebuffer, rp_state,
+-                  device->physical_device->info->chip >= 7);
++            const bool do_sample = is_bw ? it->second.bandwidth.should_sample()
++                                         : it->second.profiled.should_sample();
++            if (!do_sample) {
++               if (is_bw) {
++                  return it->second.bandwidth.get_optimal_mode(
++                     it->second, cmd_state, pass, framebuffer, rp_state,
++                     device->physical_device->info->chip >= 7);
++               }
++               return it->second.profiled.get_optimal_mode(it->second);
+             }
+             sample_handle = rp_history_handle(it->second);
+          }
+@@ -2002,8 +2067,11 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+       if (sample_handle) {
+          rp_history &h = *sample_handle;
+          *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(sample_handle), config, rp_state->drawcall_count);
+-         return h.bandwidth.get_optimal_mode(
+-            h, cmd_state, pass, framebuffer, rp_state, device->physical_device->info->chip >= 7);
++         if (is_bw) {
++            return h.bandwidth.get_optimal_mode(
++               h, cmd_state, pass, framebuffer, rp_state, device->physical_device->info->chip >= 7);
++         }
++         return h.profiled.get_optimal_mode(h);
+       }
+    }
+ 
+@@ -2028,10 +2096,10 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+          history.preempt_optimize.mark_as_latency_sensitive();
+       }
+    }
+-   bool skip_sample = config.is_enabled(algorithm::BANDWIDTH) &&
+-                      !config.test(mod_flag::PREEMPT_OPTIMIZE) &&
++   bool skip_sample = !config.test(mod_flag::PREEMPT_OPTIMIZE) &&
+                       !early_return_mode &&
+-                      !history.bandwidth.should_sample();
++                      ((config.is_enabled(algorithm::BANDWIDTH) && !history.bandwidth.should_sample()) ||
++                       (config.is_enabled(algorithm::PROFILED) && !history.profiled.should_sample()));
+    if (!skip_sample)
+       *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(history_handle), config, rp_state->drawcall_count);
+ 

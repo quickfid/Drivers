@@ -1,6 +1,6 @@
 # Turnip A730
 
-👉 **[Download Latest Release — Turnip A730 v1.1.12](https://github.com/quickfid/Drivers/releases/latest)**
+👉 **[Download Latest Release — Turnip A730 v1.1.13](https://github.com/quickfid/Drivers/releases/latest)**
 
 <details open>
 <summary><b>🇷🇺 Русский</b></summary>
@@ -19,10 +19,10 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 | Файл | LTO | PGO | Для каких устройств и задач |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.12.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(свежий 3-игровой PGO: BotW + Mario + Luigi's Mansion 3, 1.31 млрд счётчиков)* |
-| **`Turnip-A730-v1.1.12-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.12-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
-| **`Turnip-A730-v1.1.12-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
+| **`Turnip-A730-v1.1.13.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(свежий 3-игровой PGO: BotW + Mario + Luigi's Mansion 3, 1.31 млрд счётчиков)* |
+| **`Turnip-A730-v1.1.13-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.13-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
+| **`Turnip-A730-v1.1.13-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
 > Не поддерживаются: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(нет `ARMv8.5-A`)* и **SD 8 Elite** *(Adreno 830)*.
 
@@ -55,10 +55,16 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 | **Полный цикл кадра (`p90`)** | `16.30–16.95 мс` | **`15.80 мс` (-0.50…1.15 мс)** |
 | **Среднее потребление / пик SoC** | — | **`3.28 Вт` / `64 °C`** *(0% троттлинга)* |
 
-### Что нового в `v1.1.12` («Depth-Only Shadow Pass Optimization + VS/CS Register Pressure Scheduling»)
+### Что нового в `v1.1.13` («Universal Tiling, Zero-Alloc Autotune & Dead FS Output Pack»)
+
+- **Откат `ir3_sched` из `v1.1.12`:** на Adreno 730 перестановка инструкций ради регистров в VS/CS ухудшала скрытие задержек (`+0.15 мс` GPU p50, `+78 КБ` кэша) — удалён полностью, сохранён чистый GPU-кодген `v1.1.11` + `0063`.
+- **Возврат аппаратного тайлинга `TILE6_3` для mutable-текстур (`0064`, `tu_image.cc` — Turnip A730):** исправлен `format_list_has_swaps()` на Adreno 730 — больше не сбрасывает в `TILE6_LINEAR` списки с одинаковым swap (`BGRA8`, `B10G10R10A2`) и одноплоскостные 8/64/128-бит mutable-текстуры без `fmt_list` (`R8`, `RGBA16F`, `RG32F`, `RGBA32F`, BC/ASTC) во всех играх и эмуляторах.
+- **Zero-Alloc `tu_autotune` + чистый `PROFILED` (`0065`, `tu_autotune.h/cc` — Turnip A730):** inline 16-слотовая L1D-таблица с ленивым overflow вместо heap `unordered_map` + race-free переиспользование несабмиченных `rp_entry_batch` в `reset()` (**−240 `malloc`/`free` на кадр**, 0 изменений PGO-гейта) + фикс гонки потоков и лишних BO в опциональном `TU_AUTOTUNE_ALGO=profiled`.
+- **Вырезание мёртвых цветовых выходов FS (`0066`, `tu_shader.h/cc`, `tu_pipeline.cc` — Turnip A730):** удаление `store_output` для MRT со статически выключенной записью (`colorWriteMask == 0` / `VK_FORMAT_UNDEFINED` / unused, с ключом кэша `tu_shader_key::dead_color_outputs`) до `tu_link_shaders()` → `nir_opt_dce` и линковка срезают лишнюю работу и в FS, и в VS при 100% нативном `FP32`.
+
+### Что было добавлено в `v1.1.12`
 
 - **Вырезание мёртвых varying'ов на Depth-Only / теневых проходах (`0063`, `tu_shader.cc` — Turnip A730, по идее замеров `davdxpx`):** полные (не-library, не-XFB) пайплайны без Fragment Shader (`empty_fs`) линкуются с временным `noop_fs`, чтобы `nir_opt_varyings_bulk()` + `ir3_optimize_loop()` автоматически удаляли неиспользуемые выходы VS/TES/GS (нормали/UV/цвета) и питающие их расчёты/чтения вершин из LPDDR5 (0% риска по картинке и PGO-гейту).
-- **Снижение давления регистров в VS/CS (`0064`, `ir3_sched.c` — автор `davdxpx / peanuts-turnip`):** приоритет освобождения регистров при `>= 32` живых регистрах в вершинных и compute-шейдерах (меньше спиллов `pvtmem` в LPDDR5, выше occupancy; FS строго не затрагиваются).
 
 ### Что было добавлено в `v1.1.11` («Clean v1.1.5 KGSL Power + Profiler-Guided Hotpath Pack 0060–0062»)
 
@@ -192,10 +198,10 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 | File | LTO | PGO | Best For |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.12.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh 3-game PGO: BotW + Mario + Luigi's Mansion 3, 1.31B counts)* |
-| **`Turnip-A730-v1.1.12-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.12-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
-| **`Turnip-A730-v1.1.12-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
+| **`Turnip-A730-v1.1.13.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh 3-game PGO: BotW + Mario + Luigi's Mansion 3, 1.31B counts)* |
+| **`Turnip-A730-v1.1.13-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.13-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
+| **`Turnip-A730-v1.1.13-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
 
 > Not supported: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(no `ARMv8.5-A`)* and **SD 8 Elite** *(Adreno 830)*.
 
@@ -228,10 +234,16 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 | **Full frame pipeline (`p90`)** | `16.30–16.95 ms` | **`15.80 ms` (-0.50–1.15 ms)** |
 | **Average power / peak SoC** | — | **`3.28 W` / `64 °C`** *(0% throttling)* |
 
-### What's New in `v1.1.12` ("Depth-Only Shadow Pass Optimization + VS/CS Register Pressure Scheduling")
+### What's New in `v1.1.13` ("Universal Tiling, Zero-Alloc Autotune & Dead FS Output Pack")
+
+- **Reverted `ir3_sched` from `v1.1.12`:** On-device Adreno 730 testing showed VS/CS register-pressure scheduling traded away latency hiding (`+0.15 ms` GPU p50, `+78 KiB` shader cache bloat) — removed completely, restoring clean `v1.1.11` GPU codegen + `0063`.
+- **Restore Hardware `TILE6_3` Tiling for Mutable Images (`0064`, `tu_image.cc` — Turnip A730):** Fixes `format_list_has_swaps()` on Adreno 730 so identical-swap format lists (`BGRA8`, `B10G10R10A2`) and single-plane 8/64/128-bit mutable images without a format list (`R8`, `RGBA16F`, `RG32F`, `RGBA32F`, BC/ASTC) stay `TILE6_3` instead of falling back to `TILE6_LINEAR` across all games and emulators.
+- **Zero-Alloc `tu_autotune` & Clean `PROFILED` Fast-Path (`0065`, `tu_autotune.h/cc` — Turnip A730):** Replaces heap `std::unordered_map all_renderpasses` with a 16-slot inline L1D table + lazy overflow and reuses unsubmitted `rp_entry_batch` in-place in `reset()` (**~240 fewer `malloc`/`free` per frame**, 0 PGO-gate changes), plus fixes the multi-threaded PRNG race and post-lock BO overhead in opt-in `TU_AUTOTUNE_ALGO=profiled`.
+- **Dead FS MRT Color Output Stripping (`0066`, `tu_shader.h/cc`, `tu_pipeline.cc` — Turnip A730):** Removes statically masked-off (`colorWriteMask == 0` / `VK_FORMAT_UNDEFINED` / unused) fragment `store_output` intrinsics before `tu_link_shaders()` (keyed via `tu_shader_key::dead_color_outputs` in `pipeline_blake3`), allowing `nir_opt_dce` and cross-stage linking to cut dead ALU and texture/vertex fetches in both FS and VS at 100% native `FP32`.
+
+### Added in `v1.1.12`
 
 - **Depth-Only / Shadow Pass Dead Varying Elimination (`0063`, `tu_shader.cc` — Turnip A730, inspired by `davdxpx`):** Complete non-library, non-XFB graphics pipelines without a fragment shader (`empty_fs`) are linked against a temporary lowered `noop_fs` so `nir_opt_varyings_bulk()` + `ir3_optimize_loop()` strip dead VS/TES/GS varyings (normals/UVs/colors) and their dead vertex fetches/ALU (zero runtime CPU overhead, zero visual or PGO risk).
-- **VS/CS Register-Pressure Scheduling (`0064`, `ir3_sched.c` — author `davdxpx / peanuts-turnip`):** Tracks running register liveness in `ir3_sched` and prioritizes register-freeing instructions once `>= 32` scalar regs are live in non-fragment shaders, reducing LPDDR5 `pvtmem` spills and improving occupancy while strictly excluding FS.
 
 ### Added in `v1.1.11` ("Clean v1.1.5 KGSL Power + Profiler-Guided Hotpath Pack 0060–0062")
 

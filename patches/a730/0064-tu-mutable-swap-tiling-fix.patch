@@ -1,0 +1,86 @@
+From: Turnip A730 <quickfid@users.noreply.github.com>
+Subject: [PATCH] tu/image: preserve TILE6_3 tiling for swap-compatible mutable images
+
+On Adreno GPUs without ubwc_all_formats_compatible (including Adreno 730 /
+a7xx_gen1), tu_image_init() falls back to format_list_has_swaps() when a
+mutable color image drops UBWC, and demotes the image all the way to
+TILE6_LINEAR whenever format_list_has_swaps() returns true.
+
+Two common cases across Switch emulators and DXVK/Winlator are falsely
+demoted to TILE6_LINEAR:
+  1. Format lists whose entries all share the exact same channel swap as the
+     image's base format (e.g. B8G8R8A8_UNORM + B8G8R8A8_UINT, or
+     B10G10R10A2_UNORM + B10G10R10A2_UINT). Under TILE6_3 with !is_mutable,
+     fd6_pipe2swap() uses WZYX for both RB/CCU and TP while channel order is
+     canonical across identical-swap views (resolves Mesa's own TODO in
+     tu_image.cc).
+  2. Single-plane 8-bit, 64-bit, and 128-bit mutable images created without a
+     VkImageFormatListCreateInfo (e.g. R8, R16G16B16A16_SFLOAT, R32G32,
+     R32G32B32A32, BC/ASTC). In fd6_format_table.c, non-WZYX swaps only exist
+     for 16-, 24-, and 32-bit formats, so single-plane 8/64/128-bit classes
+     cannot legally be reinterpreted to a swapped format under Vulkan rules.
+
+Keep the conservative linear fallback for multi-plane formats, 16/24/32-bit
+images without a format list, A1R5G5B5/A1B5G5R5 tiled-swap quirks, and any
+format list whose view swaps disagree with the base image format.
+---
+diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
+index 0d15e1c..2fbcfc4 100644
+--- a/src/freedreno/vulkan/tu_image.cc
++++ b/src/freedreno/vulkan/tu_image.cc
+@@ -465,19 +465,40 @@ format_list_reinterprets_r8g8_r16(enum pipe_format format, const VkImageFormatLi
+ }
+ 
+ static bool
+-format_list_has_swaps(const VkImageFormatListCreateInfo *fmt_list)
++format_list_has_incompatible_swaps(VkFormat image_format,
++                                   const VkImageFormatListCreateInfo *fmt_list)
+ {
+-   /* If there's no format list, then the app may reinterpret to any compatible
+-    * format, and presumably one would have the swap set.
++   /* If there's no format list, the app may reinterpret to any format in the
++    * same Vulkan compatibility class. In fd6_format_table.c, non-WZYX swaps
++    * only exist for 16-, 24-, and 32-bit formats; single-plane 8-, 64-, and
++    * 128-bit classes have no swapped formats and can safely remain TILE6_3.
+     */
+-   if (!fmt_list || !fmt_list->viewFormatCount)
++   if (!fmt_list || !fmt_list->viewFormatCount) {
++      if (vk_format_get_plane_count(image_format) == 1) {
++         unsigned bpp = vk_format_get_blocksizebits(image_format);
++         if (bpp == 8 || bpp == 64 || bpp == 128)
++            return false;
++      }
+       return true;
++   }
++
++   enum pipe_format base_pfmt = vk_format_to_pipe_format(image_format);
++   if (base_pfmt == PIPE_FORMAT_A1R5G5B5_UNORM ||
++       base_pfmt == PIPE_FORMAT_A1B5G5R5_UNORM)
++      return true;
++
++   enum a3xx_color_swap base_swap =
++      tu6_format_texture(base_pfmt, TILE6_LINEAR, false).swap;
+ 
+    for (uint32_t i = 0; i < fmt_list->viewFormatCount; i++) {
+       enum pipe_format format =
+          vk_format_to_pipe_format(fmt_list->pViewFormats[i]);
+ 
+-      if (tu6_format_texture(format, TILE6_LINEAR, false).swap)
++      if (format == PIPE_FORMAT_A1R5G5B5_UNORM ||
++          format == PIPE_FORMAT_A1B5G5R5_UNORM)
++         return true;
++
++      if (tu6_format_texture(format, TILE6_LINEAR, false).swap != base_swap)
+          return true;
+    }
+    return false;
+@@ -676,7 +697,8 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+             }
+ 
+             bool r8g8_r16 = format_list_reinterprets_r8g8_r16(vk_format_to_pipe_format(image->vk.format), fmt_list);
+-            bool fmt_list_has_swaps = format_list_has_swaps(fmt_list);
++            bool fmt_list_has_swaps =
++               format_list_has_incompatible_swaps(image->vk.format, fmt_list);
+ 
+             if (r8g8_r16 || fmt_list_has_swaps) {
+                ubwc_enabled = false;

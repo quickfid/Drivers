@@ -1,0 +1,178 @@
+From: Turnip A730 <quickfid@users.noreply.github.com>
+Subject: [PATCH] tu/shader: strip dead fragment color outputs when statically masked off
+
+When a complete graphics pipeline has statically disabled color attachments
+(colorWriteMask == 0, color_write_enables bit 0, VK_FORMAT_UNDEFINED, or
+MESA_VK_ATTACHMENT_UNUSED) but still executes a fragment shader (e.g.
+alpha-tested discard depth pre-passes for foliage/fences, depth-writing FS,
+or partial MRT G-buffer decals), the fragment shader currently still computes
+unused color lighting/normal ALU, fetches unused textures from LPDDR5, and
+pulls unused varyings from the vertex shader.
+
+Compute an 8-bit dead_color_outputs mask into the existing padding bits of
+struct tu_shader_key (automatically hashed into pipeline_blake3 so cache
+collisions with enabled-write pipelines are impossible), guarded against:
+  - partial GPL libraries and RETAIN_LINK_TIME_OPTIMIZATION_INFO
+  - any dynamic CB / blend / attachment-count / attachment-location state
+  - non-identity color attachment location remapping (cal->color_map)
+  - dual-source blending
+  - alpha-to-coverage / emulate_alpha_to_coverage / dynamic alphaToCoverage
+    (always preserves MRT 0)
+
+In tu_compile_shaders() right before tu_link_shaders(), remove dead constant-
+offset FRAG_RESULT_DATA0..7 (or FRAG_RESULT_COLOR when 0xff) store_output
+intrinsics (preserving discard, depth/stencil/sample-mask outputs, and all
+side effects), run nir_opt_dce + nir_shader_gather_info, and let
+tu_link_shaders() strip newly-dead VS varyings as well. 100% native FP32.
+---
+diff --git a/src/freedreno/vulkan/tu_shader.h b/src/freedreno/vulkan/tu_shader.h
+index 7351a83..9c768bb 100644
+--- a/src/freedreno/vulkan/tu_shader.h
++++ b/src/freedreno/vulkan/tu_shader.h
+@@ -142,7 +142,8 @@ struct tu_shader_key {
+    bool lower_view_index_to_device_index : 1;
+    bool custom_resolve : 1;
+    bool emulate_alpha_to_coverage : 1;
+-   uint32_t padding : 23;
++   uint32_t dead_color_outputs : 8;
++   uint32_t padding : 15;
+ 
+    enum ir3_wavesize_option api_wavesize, real_wavesize;
+ 
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 113a287..56cde74 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -1973,6 +1973,65 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+        */
+       keys[MESA_SHADER_FRAGMENT].force_sample_interp =
+          !builder->rasterizer_discard && msaa_info && msaa_info->sampleShadingEnable;
++
++      if ((builder->state & VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT) &&
++          !(builder->create_flags & VK_PIPELINE_CREATE_2_LIBRARY_BIT_KHR) &&
++          !retain_nir &&
++          !builder->rasterizer_discard &&
++          builder->graphics_state.rp &&
++          !BITSET_TEST(builder->graphics_state.dynamic, MESA_VK_DYNAMIC_CB_WRITE_MASKS) &&
++          !BITSET_TEST(builder->graphics_state.dynamic, MESA_VK_DYNAMIC_CB_COLOR_WRITE_ENABLES) &&
++          !BITSET_TEST(builder->graphics_state.dynamic, MESA_VK_DYNAMIC_CB_ATTACHMENT_COUNT) &&
++          !BITSET_TEST(builder->graphics_state.dynamic, MESA_VK_DYNAMIC_CB_BLEND_ENABLES) &&
++          !BITSET_TEST(builder->graphics_state.dynamic, MESA_VK_DYNAMIC_CB_BLEND_EQUATIONS) &&
++          !BITSET_TEST(builder->graphics_state.dynamic, MESA_VK_DYNAMIC_COLOR_ATTACHMENT_MAP)) {
++         const struct vk_color_blend_state *cb = builder->graphics_state.cb;
++         const struct vk_render_pass_state *rp = builder->graphics_state.rp;
++         const struct vk_color_attachment_location_state *cal = builder->graphics_state.cal;
++
++         bool identity_cal = true;
++         if (cal) {
++            for (unsigned i = 0; i < ARRAY_SIZE(cal->color_map); i++) {
++               if (cal->color_map[i] != i &&
++                   cal->color_map[i] != MESA_VK_ATTACHMENT_UNUSED) {
++                  identity_cal = false;
++                  break;
++               }
++            }
++         }
++
++         const bool dual_src = cb && tu_blend_state_is_dual_src(cb);
++         if (identity_cal && !dual_src && (cb || rp->color_attachment_count == 0)) {
++            uint8_t dead_mask = 0;
++            const unsigned max_rt =
++               MIN2(static_cast<unsigned>(ARRAY_SIZE(rp->color_attachment_formats)), 8u);
++            for (unsigned rt = 0; rt < max_rt; rt++) {
++               const bool unattached =
++                  rt >= rp->color_attachment_count ||
++                  rp->color_attachment_formats[rt] == VK_FORMAT_UNDEFINED ||
++                  (cal && rt < ARRAY_SIZE(cal->color_map) &&
++                   cal->color_map[rt] == MESA_VK_ATTACHMENT_UNUSED);
++               const bool write_disabled =
++                  cb && rt < cb->attachment_count &&
++                  (cb->attachments[rt].write_mask == 0 ||
++                   !(cb->color_write_enables & (1u << rt)));
++               if (unattached || write_disabled)
++                  dead_mask |= static_cast<uint8_t>(1u << rt);
++            }
++
++            /* Alpha-to-coverage reads MRT 0 alpha even when MRT 0 writes are masked off. */
++            const bool a2c_possible =
++               keys[MESA_SHADER_FRAGMENT].emulate_alpha_to_coverage ||
++               BITSET_TEST(builder->graphics_state.dynamic,
++                           MESA_VK_DYNAMIC_MS_ALPHA_TO_COVERAGE_ENABLE) ||
++               (builder->graphics_state.ms &&
++                builder->graphics_state.ms->alpha_to_coverage_enable);
++            if (a2c_possible)
++               dead_mask &= static_cast<uint8_t>(~1u);
++
++            keys[MESA_SHADER_FRAGMENT].dead_color_outputs = dead_mask;
++         }
++      }
+    }
+ 
+    unsigned char pipeline_blake3[BLAKE3_KEY_LEN];
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 15c2487..e1384a3 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3887,6 +3887,44 @@ link_opts(nir_shader *shader, void *data)
+    ir3_optimize_loop(compiler, &optimize_options, shader);
+ }
+ 
++static bool
++strip_dead_color_output_instr(UNUSED nir_builder *b,
++                              nir_intrinsic_instr *intr,
++                              void *data)
++{
++   const uint8_t dead_mask = *static_cast<const uint8_t *>(data);
++   if (intr->intrinsic != nir_intrinsic_store_output)
++      return false;
++   if (!nir_src_is_const(intr->src[1]))
++      return false;
++
++   nir_io_semantics sem = nir_intrinsic_io_semantics(intr);
++   if (sem.dual_source_blend_index != 0 || sem.fb_fetch_output)
++      return false;
++
++   bool is_dead = false;
++   if (sem.location >= FRAG_RESULT_DATA0 && sem.location <= FRAG_RESULT_DATA7) {
++      uint32_t rt = (sem.location - FRAG_RESULT_DATA0) + nir_src_as_uint(intr->src[1]);
++      if (rt < 8u && (dead_mask & (1u << rt)))
++         is_dead = true;
++   } else if (sem.location == FRAG_RESULT_COLOR && dead_mask == 0xffu) {
++      is_dead = true;
++   }
++
++   if (!is_dead)
++      return false;
++
++   nir_instr_remove(&intr->instr);
++   return true;
++}
++
++static bool
++tu_nir_strip_dead_color_outputs(nir_shader *nir, uint8_t dead_mask)
++{
++   return nir_shader_intrinsics_pass(nir, strip_dead_color_output_instr,
++                                     nir_metadata_control_flow, &dead_mask);
++}
++
+ static void
+ tu_link_shaders(struct tu_device *dev,
+                 nir_shader **shaders,
+@@ -4026,6 +4064,17 @@ tu_compile_shaders(struct tu_device *device,
+     * temporary empty noop_fs so Mesa's standard varying optimizer strips dead
+     * outputs while preserving POS/PSIZ/LAYER/VIEWPORT/CLIP/CULL/SHADING_RATE.
+     */
++   if (!serialized_nir_out &&
++       nir[MESA_SHADER_FRAGMENT] &&
++       keys[MESA_SHADER_FRAGMENT].dead_color_outputs != 0) {
++      if (tu_nir_strip_dead_color_outputs(nir[MESA_SHADER_FRAGMENT],
++                                          keys[MESA_SHADER_FRAGMENT].dead_color_outputs)) {
++         NIR_PASS(_, nir[MESA_SHADER_FRAGMENT], nir_opt_dce);
++         nir_shader_gather_info(nir[MESA_SHADER_FRAGMENT],
++                                nir_shader_get_entrypoint(nir[MESA_SHADER_FRAGMENT]));
++      }
++   }
++
+    {
+       nir_shader *depth_only_fs = NULL;
+       if (exact_safe_constlen && !serialized_nir_out && !nir[MESA_SHADER_FRAGMENT]) {

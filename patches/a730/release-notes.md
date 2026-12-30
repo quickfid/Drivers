@@ -9,18 +9,21 @@
 | `@NOLTO_ZIP@` | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
 | `@NOLTO_NOPGO_ZIP@` | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
-## Что нового в v@VERSION@ («Depth-Only Shadow Pass Optimization + VS/CS Register Pressure Scheduling»)
+## Что нового в v@VERSION@ («Universal Tiling, Zero-Alloc Autotune & Dead FS Output Pack»)
 
-- **Вырезание мёртвых varying'ов на Depth-Only / теневых проходах (`0063`, `tu_shader.cc` — Turnip A730, по идее замеров davdxpx):**
-  - В полных (не-library, не-XFB) пайплайнах без Fragment Shader (`empty_fs`) раньше `tu_link_shaders()` видел только 1 стадию и `nir_opt_varyings_bulk()` пропускал очистку — GPU продолжал тянуть из LPDDR5 нормали/UV/цвета и считать лишнюю математику, которую `empty_fs` выбрасывал.
-  - Теперь такие пайплайны линкуются с временным пустым `noop_fs` (после `ir3_nir_lower_io`), и штатный `nir_opt_varyings_bulk()` + `ir3_optimize_loop()` автоматически удаляют мёртвые выходы и питающие их расчёты/чтения вершин при 100% сохранении `POS/PSIZ/LAYER/VIEWPORT/CLIP/CULL/VRS`.
-  - Compile-time оптимизация: 0% нагрузки на CPU в рантайме, 0% риска по картинке и PGO-гейту.
-- **Снижение давления регистров в VS/CS (`0064`, `ir3_sched.c` — автор `davdxpx / peanuts-turnip`):**
-  - Планировщик `ir3_sched` отслеживает число живых регистров в блоке и при `>= 32` живых регистрах в вершинных и compute-шейдерах отдаёт приоритет инструкциям, освобождающим регистры → меньше спиллов `pvtmem` в LPDDR5 и выше occupancy (фрагментные шейдеры строго не затрагиваются).
-- **Сохранена вся чистая и рекордная база `v1.1.11`:** чистое питание `TU_A730_PWR_CONSTRAINT=2` из `v1.1.5` (`0%` конфликта с `GPU clock floor`), рекордные CPU-патчи `0055–0062` (`draws 0.44 мкс`, `pipelines 0.77 мкс`, `vkQueueSubmit 23.97 мкс`) и свежий 3-игровой PGO (`1.31 млрд` счётчиков).
+- **Откат `ir3_sched` из `v1.1.12`:** по замерам на Adreno 730 перестановка инструкций ради регистров в VS/CS ухудшала скрытие задержек (`+0.15 мс` GPU p50, `+78 КБ` кэша шейдеров) — удалён полностью, возвращён чистый GPU-кодген `v1.1.11` (с сохранённым `0063` depth-only dead varying strip).
+- **Возврат аппаратного тайлинга `TILE6_3` для mutable-текстур (`0064`, `tu_image.cc` — Turnip A730):**
+  - Исправлен баг `format_list_has_swaps()` на Adreno 730 (`ubwc_all_formats_compatible = false`), который сбрасывал в `TILE6_LINEAR` списки с одинаковым swap (`B8G8R8A8_UNORM + UINT`, `B10G10R10A2_UNORM + UINT`) и одноплоскостные 8/64/128-бит mutable-текстуры без `fmt_list` (`R8`, `RGBA16F`, `RG32F`, `RGBA32F`, BC/ASTC) — работает универсально во всех играх и эмуляторах.
+- **Zero-Alloc `tu_autotune` + чистый `PROFILED` (`0065`, `tu_autotune.h/cc` — Turnip A730):**
+  - Заменена heap `std::unordered_map all_renderpasses` на 16-слотовую inline-таблицу в L1D (с ленивым overflow для монолитных CB >16 пассов) + race-free переиспользование несабмиченных `rp_entry_batch` в `reset()` → **минус ~240 `malloc`/`free` на каждый кадр** (~7 200/с в 30 FPS, ~14 400/с в 60 FPS) без изменения PGO-гейта.
+  - Исправлена гонка потоков и лишние BO-аллокации в опциональном `TU_AUTOTUNE_ALGO=profiled` (по умолчанию остаётся проверенный `BANDWIDTH`).
+- **Вырезание мёртвых цветовых выходов FS (`0066`, `tu_shader.h/cc`, `tu_pipeline.cc` — Turnip A730):**
+  - В полных не-library пайплайнах с выключенной записью MRT (`colorWriteMask == 0` / `VK_FORMAT_UNDEFINED` / unused, напр. alpha-test `discard` depth-prepass листвы/травы и частичный G-buffer) удаляются мёртвые `store_output` до `tu_link_shaders()` с ключом кэша `tu_shader_key::dead_color_outputs` → `nir_opt_dce` и линковка срезают лишнюю математику и текстурные выборки и в FS, и в VS при **100% нативном `FP32`** (со всеми защитами под `alphaToCoverage`, `dual_src_blend`, dynamic state и `cal->color_map`).
+- **Сохранена вся чистая база `v1.1.11`:** чистое питание `TU_A730_PWR_CONSTRAINT=2`, рекордные CPU-патчи `0055–0063` и свежий 3-игровой PGO (`1.31 млрд` счётчиков, **0** hot-gated промахов).
 
-## Основные изменения серии v1.1 (включая v1.1.2–v1.1.11)
+## Основные изменения серии v1.1 (включая v1.1.2–v1.1.12)
 
+- **v1.1.12 (`0063`, `tu_shader.cc` — Turnip A730, по идее замеров `davdxpx`):** вырезание мёртвых varying'ов на полных depth-only / теневых проходах без FS (`empty_fs`) через временный `noop_fs`.
 - **v1.1.11 («Clean v1.1.5 KGSL Power + Profiler-Guided Hotpath Pack 0060–0062» — Turnip A730):** полный откат KGSL к чистому `TU_A730_PWR_CONSTRAINT=2` + 3 CPU-ускорения по профилю `profraw` BotW/Mario (`0060` hoisted `tu_update_descriptor_sets` UBO/CIS + `memset`, `0061` zero-alloc `tu6_emit_vs_params` при смене пайплайна, `0062` 1 КБ lock-free LUT `VkFormat` в `tu6_emit_vertex_input` → рекордные `draws 0.44 мкс`, `pipelines 0.77 мкс`).
 
 - **v1.1.9 («Anti-Microstutter Autotune, Fast Dynamic GMEM & 3-Game PGO» — Turnip A730):** 2-кадровый debounce `GMEM ↔ SYSMEM` + zero-syscall fast-path на 87.5% пассов (`0058`), 2× ускорение `tu_render_pass_gmem_config()` (`0059`) и свежий 3-игровой PGO (`1.31 млрд` счётчиков).

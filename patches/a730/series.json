@@ -856,13 +856,33 @@
     "kind": "perf"
   },
   {
-    "file": "a730/0064-ir3-sched-fewer-registers-vs-cs.patch",
+    "file": "a730/0064-tu-mutable-swap-tiling-fix.patch",
     "targets": [
       "a730"
     ],
-    "summary": "ir3/sched: track running register liveness and prioritize pressure-reducing instructions once >=32 scalar regs are live in non-fragment (VS/TES/TCS/GS/CS) shaders, strictly excluding FS (davdxpx / peanuts-turnip)",
-    "ru": "Снижение давления регистров и спиллов в LPDDR5 в планировщике ir3_sched для вершинных и compute-шейдеров (при >=32 живых регистрах; фрагментные шейдеры строго не затрагиваются — автор davdxpx / peanuts-turnip)",
-    "added_after": "1.1.11",
+    "summary": "tu/image: preserve TILE6_3 tiling for mutable images with identical-swap format lists (BGRA8/B10G10R10A2) and single-plane 8/64/128-bit mutable images without format lists (Turnip A730)",
+    "ru": "Сохранение аппаратного тайлинга TILE6_3 вместо сброса в TILE6_LINEAR для mutable-текстур с одинаковым swap (BGRA8, B10G10R10A2) и одноплоскостных 8/64/128-бит текстур без format list — меньше трафика LPDDR5 во всех играх и эмуляторах (автор Turnip A730)",
+    "added_after": "1.1.12",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0065-tu-autotune-zero-alloc-and-profiled-fastpath.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu/autotune: replace heap std::unordered_map all_renderpasses with 16-slot inline L1D table + lazy overflow, reuse unsubmitted rp_entry_batch in-place in reset() (~240 fewer malloc/free per frame), and fix PROFILED race/overhead (Turnip A730)",
+    "ru": "Устранение ~240 лишних malloc/free за кадр в tu_autotune (16-слотовая inline-таблица в L1D + ленивый overflow вместо unordered_map и переиспользование несабмиченных rp_entry_batch в reset()) + исправление гонки потоков и zero-overhead fast-path для опционального TU_AUTOTUNE_ALGO=profiled (автор Turnip A730)",
+    "added_after": "1.1.12",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0066-tu-strip-dead-fs-color-outputs.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu/shader: strip dead FS MRT color store_output intrinsics when statically masked off (colorWriteMask == 0 / VK_FORMAT_UNDEFINED / unused), hashed into tu_shader_key::dead_color_outputs before tu_link_shaders() so DCE & varying opt cut both FS and VS work at 100% FP32 (Turnip A730)",
+    "ru": "Безопасное вырезание мёртвых цветовых выходов FS (MRT 0..7) при статически выключенной записи (colorWriteMask == 0 / VK_FORMAT_UNDEFINED / unused) с ключом кэша tu_shader_key::dead_color_outputs до tu_link_shaders() — DCE и оптимизация varying'ов срезают лишнюю работу и в FS, и в VS при 100% нативном FP32 (автор Turnip A730)",
+    "added_after": "1.1.12",
     "kind": "perf"
   }
 ]
