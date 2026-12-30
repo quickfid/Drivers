@@ -1,4 +1,4 @@
-Subject: tu: pre-bake static tu_init_hw() packet sequence per device
+Subject: tu: pre-bake static tu_init_hw() packet sequence per device (hot/cold split)
 SPDX-License-Identifier: MIT
 
 In chunked-submission workloads (such as Peanuts Native emitting ~30 primary
@@ -13,8 +13,10 @@ by cs->mode == TU_CS_MODE_GROW, !dbg_cmdbuf_stomp_cs, !TU_DEBUG(SYNCDRAW),
 !TU_BREADCRUMBS_ENABLED, and contiguous-chunk verification) and replay it via
 a single tu_cs_reserve() + memcpy() on subsequent command buffers.
 
-The emitted GPU command stream and CPU command-buffer state updates are
-bit-for-bit identical to the uncached path.
+Split the large first-time capture / fallback path into a dedicated
+__attribute__((cold, noinline)) helper so the hot memcpy replay path stays
+compact inside L1 I-cache. The emitted GPU command stream and CPU command-buffer
+state updates are bit-for-bit identical to the uncached path.
 
 Author: Turnip A730
 ---
@@ -40,42 +42,17 @@ diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd
 index 1111111..2222222 100644
 --- a/src/freedreno/vulkan/tu_cmd_buffer.cc
 +++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
-@@ -2673,10 +2673,53 @@ TU_GENX(tu_init_hw_rp);
+@@ -2673,10 +2673,27 @@ TU_GENX(tu_init_hw_rp);
  
  template <chip CHIP>
- static void
+-static void
 -tu_init_hw(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
-+tu_init_hw_emit_static(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
++static void __attribute__((cold, noinline))
++tu_init_hw_emit_static_cold(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
++                            bool can_use_template, uint32_t tmpl_state)
  {
     struct tu_device *dev = cmd->device;
 -   const struct tu_physical_device *phys_dev = dev->physical_device;
-+
-+#if !TU_BREADCRUMBS_ENABLED
-+   const bool can_use_template =
-+      cs->mode == TU_CS_MODE_GROW &&
-+      !dev->dbg_cmdbuf_stomp_cs &&
-+      !TU_DEBUG(SYNCDRAW);
-+#else
-+   const bool can_use_template = false;
-+#endif
-+
-+   uint32_t tmpl_state = can_use_template
-+      ? __atomic_load_n(&dev->init_hw_template_state, __ATOMIC_ACQUIRE)
-+      : 3u;
-+   if (likely(tmpl_state == 2u)) {
-+      const uint32_t dwords = dev->init_hw_template_dwords;
-+      tu_cs_reserve(cs, dwords);
-+      if (likely(cs->status == VK_SUCCESS)) {
-+         memcpy(cs->cur, dev->init_hw_template, dwords * sizeof(uint32_t));
-+         cs->cur += dwords;
-+      }
-+      cmd->state.cache.pending_flush_bits &=
-+         ~(TU_CMD_FLAG_WAIT_FOR_IDLE | TU_CMD_FLAG_CACHE_INVALIDATE);
-+      cmd->state.ccu_state = TU_CMD_CCU_SYSMEM;
-+      cmd->state.dirty |= TU_CMD_DIRTY_DRAW_STATE;
-+      return;
-+   }
-+
 +   bool recording = false;
 +   uint32_t *saved_start = NULL;
 +   uint32_t *saved_end = NULL;
@@ -96,12 +73,12 @@ index 1111111..2222222 100644
  
     if (CHIP == A6XX) {
        tu_emit_event_write<CHIP>(cmd, cs, FD_CACHE_INVALIDATE);
-@@ -2722,6 +2750,31 @@ tu_init_hw(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+@@ -2722,6 +2737,55 @@ tu_init_hw(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
     cmd->state.ccu_state = TU_CMD_CCU_SYSMEM;
  
     tu_disable_draw_states(cmd, cs);
 +
-+   if (unlikely(recording)) {
++   if (recording) {
 +      if (cs->status == VK_SUCCESS && cs->end == saved_end && cs->cur > saved_start) {
 +         const size_t dwords = static_cast<size_t>(cs->cur - saved_start);
 +         if (dwords <= ARRAY_SIZE(dev->init_hw_template)) {
@@ -124,7 +101,31 @@ index 1111111..2222222 100644
 +   struct tu_device *dev = cmd->device;
 +   const struct tu_physical_device *phys_dev = dev->physical_device;
 +
-+   tu_init_hw_emit_static<CHIP>(cmd, cs);
++#if !TU_BREADCRUMBS_ENABLED
++   const bool can_use_template =
++      cs->mode == TU_CS_MODE_GROW &&
++      !dev->dbg_cmdbuf_stomp_cs &&
++      !TU_DEBUG(SYNCDRAW);
++#else
++   const bool can_use_template = false;
++#endif
++   const uint32_t tmpl_state = can_use_template
++      ? __atomic_load_n(&dev->init_hw_template_state, __ATOMIC_ACQUIRE)
++      : 3u;
++   if (likely(tmpl_state == 2u)) {
++      const uint32_t dwords = dev->init_hw_template_dwords;
++      tu_cs_reserve(cs, dwords);
++      if (likely(cs->status == VK_SUCCESS)) {
++         memcpy(cs->cur, dev->init_hw_template, dwords * sizeof(uint32_t));
++         cs->cur += dwords;
++      }
++      cmd->state.cache.pending_flush_bits &=
++         ~(TU_CMD_FLAG_WAIT_FOR_IDLE | TU_CMD_FLAG_CACHE_INVALIDATE);
++      cmd->state.ccu_state = TU_CMD_CCU_SYSMEM;
++      cmd->state.dirty |= TU_CMD_DIRTY_DRAW_STATE;
++   } else {
++      tu_init_hw_emit_static_cold<CHIP>(cmd, cs, can_use_template, tmpl_state);
++   }
  
     if (FD_QUIRK(phys_dev->info, QCTDD09112208_cmdbuf_start_cs)) {
        tu_cs_reserve(cs, 3 + 4);

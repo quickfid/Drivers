@@ -167,6 +167,7 @@ struct kgsl_pwr_governor {
    std::atomic<uint32_t> tracked_ctx { UINT32_MAX };
    std::atomic<uint32_t> cur_frame_submits { 0u };
    std::atomic<uint32_t> prev_frame_end_ts { 0u };
+   std::atomic<uint64_t> first_submit_ns { 0ull };
    std::atomic<uint64_t> frame_wait_ns { 0ull };
 
    uint64_t last_present_ns = 0ull;
@@ -206,6 +207,7 @@ kgsl_pwr_gov_reset(uint32_t ctx_id)
    g_kgsl_pwr_gov.tracked_ctx.store(ctx_id, std::memory_order_relaxed);
    g_kgsl_pwr_gov.cur_frame_submits.store(0u, std::memory_order_relaxed);
    g_kgsl_pwr_gov.prev_frame_end_ts.store(0u, std::memory_order_relaxed);
+   g_kgsl_pwr_gov.first_submit_ns.store(0ull, std::memory_order_relaxed);
    g_kgsl_pwr_gov.frame_wait_ns.store(0ull, std::memory_order_relaxed);
    g_kgsl_pwr_gov.last_present_ns = 0ull;
    g_kgsl_pwr_gov.dt_count = 0u;
@@ -228,6 +230,15 @@ kgsl_pwr_note_submit(uint32_t ctx_id, uint32_t ts)
 
    const uint32_t submits =
       g_kgsl_pwr_gov.cur_frame_submits.fetch_add(1u, std::memory_order_relaxed) + 1u;
+
+   /* Record frame's first submit wall-clock time (once per frame, ~30-120 Hz)
+    * so GPU frame-time projection is invariant to CPU recording speed.
+    */
+   if (submits == 1u) {
+      g_kgsl_pwr_gov.first_submit_ns.store(kgsl_monotonic_ns(),
+                                           std::memory_order_relaxed);
+      return;
+   }
 
    /* Fast leading spike detector (zero ioctl): if we are already deep into
     * recording the current frame and the cached retired timestamp still trails
@@ -296,6 +307,8 @@ kgsl_pwr_note_present(struct tu_device *device, struct tu_queue *queue, uint32_t
    g_kgsl_pwr_gov.last_present_ns = now_ns;
    const uint32_t submits =
       g_kgsl_pwr_gov.cur_frame_submits.exchange(0u, std::memory_order_relaxed);
+   const uint64_t first_sub_ns =
+      g_kgsl_pwr_gov.first_submit_ns.exchange(0ull, std::memory_order_relaxed);
    const uint64_t wait_ns =
       g_kgsl_pwr_gov.frame_wait_ns.exchange(0ull, std::memory_order_relaxed);
    const uint32_t prev_end_ts =
@@ -359,17 +372,34 @@ kgsl_pwr_note_present(struct tu_device *device, struct tu_queue *queue, uint32_t
          load_pct = 100u;
       }
 
-      if (submits >= 4u) {
+      /* Physics-based GPU frame-time projection:
+       *   done submits retired in rec_span_ns => est_gpu_ns = rec_span_ns * submits / done
+       * Normalized by budget_ns, this is invariant to CPU recording speed (fast CPUs
+       * like SD 8 Gen 3 / 8 Elite won't falsely trigger boost just because they record fast).
+       */
+      if (submits >= 4u && first_sub_ns != 0ull && now_ns > first_sub_ns && budget_ns > 0ull) {
+         const uint64_t rec_span_ns = now_ns - first_sub_ns;
          int32_t pending = static_cast<int32_t>(frame_end_ts - retired_ts);
          if (pending < 0)
             pending = 0;
-         const uint32_t max_pending = submits * 2u;
-         if (static_cast<uint32_t>(pending) > max_pending)
-            pending = static_cast<int32_t>(max_pending);
-         const uint32_t pending_pct =
-            static_cast<uint32_t>((static_cast<uint64_t>(pending) * 100ull) / submits);
-         if (pending_pct > load_pct)
-            load_pct = pending_pct;
+         if (static_cast<uint32_t>(pending) <= submits) {
+            const uint32_t done = submits - static_cast<uint32_t>(pending);
+            if (done >= 2u) {
+               const uint64_t est_gpu_ns = (rec_span_ns * submits) / done;
+               const uint32_t est_load =
+                  static_cast<uint32_t>(MIN2((est_gpu_ns * 100ull) / budget_ns, 130ull));
+               if (est_load > load_pct)
+                  load_pct = est_load;
+            } else if (rec_span_ns > budget_ns / 4ull) {
+               /* GPU retired < 2 chunks over > 25% of frame budget: heavily loaded. */
+               if (load_pct < 92u)
+                  load_pct = 92u;
+            }
+         } else {
+            /* Pending exceeds entire current frame's submit count: > 1 frame backlog. */
+            if (load_pct < 105u)
+               load_pct = 105u;
+         }
       }
    }
 

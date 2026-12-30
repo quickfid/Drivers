@@ -780,8 +780,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu: lazily pre-bake device-constant tu_init_hw() PM4 packet block once per VkDevice and replay via memcpy on subsequent primary command buffers (Turnip A730)",
-    "ru": "Ленивое запекание константного блока инициализации tu_init_hw() на VkDevice и воспроизведение одним memcpy на каждом чанк-CB — побитово идентичный поток команд (автор Turnip A730)",
+    "summary": "tu: lazily pre-bake device-constant tu_init_hw() PM4 packet block once per VkDevice with cold/noinline capture split and replay via memcpy on subsequent primary command buffers (Turnip A730)",
+    "ru": "Ленивое запекание константного блока инициализации tu_init_hw() на VkDevice (с выносом холодного пути в cold/noinline для чистого L1 I-кэша) и воспроизведение одним memcpy на каждом чанк-CB (автор Turnip A730)",
     "added_after": "1.1.5",
     "kind": "perf"
   },
@@ -790,8 +790,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu: add lock-free 32-entry (16x2-way) thread_local tiling-config cache with exact 48-byte memcmp in tu_framebuffer_init_tiling_config() for dynamic rendering (Turnip A730)",
-    "ru": "Thread-local 2-way кэш (32 слота, 48-байтовый memcmp) для tu_framebuffer_init_tiling_config() — убирает ~256 аппаратных делений UDIV на каждом vkCmdBeginRendering() (автор Turnip A730)",
+    "summary": "tu: defer dynamic framebuffer tiling init to single chosen gmem_layout + compact 5.1 KiB (8x2-way, 32-byte key, 296-byte copy) L1D-friendly TLS cache while preserving tu_framebuffer_init_tiling_config PGO profile (Turnip A730)",
+    "ru": "Ленивый расчёт тайлинга динамических фреймбуферов только для выбранного gmem_layout + компактный 5.1 КБ (8×2-way, 32-байтовый ключ, копия 296 Б вместо 1184 Б) L1D-дружелюбный TLS-кэш с сохранением PGO-профиля tu_framebuffer_init_tiling_config (автор Turnip A730)",
     "added_after": "1.1.5",
     "kind": "perf"
   }
