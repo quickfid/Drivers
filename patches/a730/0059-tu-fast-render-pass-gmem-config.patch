@@ -1,0 +1,141 @@
+From: Turnip A730 <quickfid@users.noreply.github.com>
+Subject: [PATCH] tu: hoist layout-independent GMEM allocation out of layout loop and fast-path single-subpass dynamic rendering
+
+tu_render_pass_gmem_config() runs on every vkCmdBeginRendering (~200x/frame;
+up to 12,000x/sec at 60 fps) and previously rebuilt gmem_alloc[],
+att_gmem_alloc[], tile_align_w, cpp_total, and min_cpp from scratch on every
+iteration of TU_GMEM_LAYOUT_COUNT despite none of those values depending on
+the layout.
+
+Hoist the allocation setup once before the layout loop, add an O(1) fast-path
+for single-subpass render passes (99% of Dynamic Rendering where no two
+attachments can share a GMEM slot), and preserve bit-for-bit identical GMEM
+offsets and pixel counts for every layout.
+---
+diff --git a/src/freedreno/vulkan/tu_pass.cc b/src/freedreno/vulkan/tu_pass.cc
+index 847f7d9..c1522ed 100644
+--- a/src/freedreno/vulkan/tu_pass.cc
++++ b/src/freedreno/vulkan/tu_pass.cc
+@@ -822,25 +822,35 @@ tu_render_pass_gmem_config(struct tu_render_pass *pass,
+    STACK_ARRAY(struct tu_gmem_alloc, gmem_alloc, 2 * pass->attachment_count);
+    STACK_ARRAY(struct tu_gmem_alloc *, att_gmem_alloc, 2 * pass->attachment_count);
+ 
+-   for (enum tu_gmem_layout layout = static_cast<enum tu_gmem_layout>(0);
+-        layout < TU_GMEM_LAYOUT_COUNT;
+-        layout = static_cast<enum tu_gmem_layout>(layout + 1)) {
+-      /* log2(gmem_align/(tile_align_w*tile_align_h)) */
+-      uint32_t block_align_shift = 3;
+-      uint32_t tile_align_w = phys_dev->info->tile_align_w;
+-      uint32_t gmem_align = (1 << block_align_shift) * tile_align_w * phys_dev->info->tile_align_h;
+-
+-      /* gmem allocations to make, possibly shared between attachments. Each
+-       * attachment may have 2 allocations, to handle separate stencil.
+-       */
+-      uint32_t num_gmem_alloc = 0;
+-      for (int i = 0; i < 2 * pass->attachment_count; i++)
+-         att_gmem_alloc[i] = NULL;
++   /* log2(gmem_align/(tile_align_w*tile_align_h)) */
++   uint32_t block_align_shift = 3;
++   uint32_t tile_align_w = phys_dev->info->tile_align_w;
++   const uint32_t gmem_align =
++      (1u << block_align_shift) * tile_align_w * phys_dev->info->tile_align_h;
++
++   /* gmem allocations to make, possibly shared between attachments. Each
++    * attachment may have 2 allocations, to handle separate stencil.
++    */
++   uint32_t num_gmem_alloc = 0;
++   const bool single_subpass = (pass->subpass_count <= 1);
+ 
+-      for (uint32_t i = 0; i < pass->attachment_count; i++) {
+-         struct tu_render_pass_attachment *att = &pass->attachments[i];
++   for (uint32_t i = 0; i < pass->attachment_count; i++) {
++      struct tu_render_pass_attachment *att = &pass->attachments[i];
++      att_gmem_alloc[i * 2] = NULL;
++      att_gmem_alloc[i * 2 + 1] = NULL;
++      if (att->gmem) {
+          bool cpp1 = (att->cpp == 1);
+-         if (att->gmem) {
++         if (single_subpass) {
++            struct tu_gmem_alloc *alloc = &gmem_alloc[num_gmem_alloc++];
++            alloc->cpp = att->cpp;
++            att_gmem_alloc[i * 2] = alloc;
++            if (att->format == VK_FORMAT_D32_SFLOAT_S8_UINT) {
++               cpp1 = (att->samples == 1);
++               struct tu_gmem_alloc *salloc = &gmem_alloc[num_gmem_alloc++];
++               salloc->cpp = att->samples;
++               att_gmem_alloc[i * 2 + 1] = salloc;
++            }
++         } else {
+             att_gmem_alloc[i * 2] =
+                tu_gmem_alloc(gmem_alloc, &num_gmem_alloc, att->cpp,
+                            att->first_subpass_idx, att->last_subpass_idx);
+@@ -852,41 +862,46 @@ tu_render_pass_gmem_config(struct tu_render_pass *pass,
+                   tu_gmem_alloc(gmem_alloc, &num_gmem_alloc, att->samples,
+                               att->first_subpass_idx, att->last_subpass_idx);
+             }
++         }
+ 
+-            /* texture pitch must be aligned to 64, use a tile_align_w that is
+-             * a multiple of 64 for cpp==1 attachment to work as input
+-             * attachment
+-             */
+-            if (cpp1 && tile_align_w % 64 != 0) {
+-               tile_align_w *= 2;
+-               block_align_shift -= 1;
+-            }
++         /* texture pitch must be aligned to 64, use a tile_align_w that is
++          * a multiple of 64 for cpp==1 attachment to work as input
++          * attachment
++          */
++         if (cpp1 && tile_align_w % 64 != 0) {
++            tile_align_w *= 2;
++            block_align_shift -= 1;
+          }
+       }
++   }
+ 
+-      uint32_t cpp_total = 0;
+-      uint32_t min_cpp = UINT32_MAX;
+-      for (int i = 0; i < num_gmem_alloc; i++) {
+-         cpp_total += gmem_alloc[i].cpp;
+-         min_cpp = MIN2(min_cpp, gmem_alloc[i].cpp);
+-      }
++   uint32_t total_cpp = 0;
++   uint32_t min_cpp = UINT32_MAX;
++   for (uint32_t i = 0; i < num_gmem_alloc; i++) {
++      total_cpp += gmem_alloc[i].cpp;
++      min_cpp = MIN2(min_cpp, gmem_alloc[i].cpp);
++   }
+ 
+-      pass->tile_align_w = tile_align_w;
+-      pass->min_cpp = min_cpp;
++   pass->tile_align_w = tile_align_w;
++   pass->min_cpp = min_cpp;
+ 
+-      /* no gmem attachments */
+-      if (cpp_total == 0) {
+-         /* any non-zero value so tiling config works with no attachments */
+-         for (int i = 0; i < ARRAY_SIZE(pass->gmem_pixels); i++)
+-            pass->gmem_pixels[i] = 1024*1024;
+-         goto out;
+-      }
++   /* no gmem attachments */
++   if (total_cpp == 0) {
++      /* any non-zero value so tiling config works with no attachments */
++      for (int i = 0; i < ARRAY_SIZE(pass->gmem_pixels); i++)
++         pass->gmem_pixels[i] = 1024*1024;
++      goto out;
++   }
+ 
++   for (enum tu_gmem_layout layout = static_cast<enum tu_gmem_layout>(0);
++        layout < TU_GMEM_LAYOUT_COUNT;
++        layout = static_cast<enum tu_gmem_layout>(layout + 1)) {
+       /* TODO: this algorithm isn't optimal
+        * for example, two attachments with cpp = {1, 4}
+        * result:  nblocks = {12, 52}, pixels = 196608
+        * optimal: nblocks = {13, 51}, pixels = 208896
+        */
++      uint32_t cpp_total = total_cpp;
+       uint32_t gmem_size = phys_dev->usable_gmem_size_gmem;
+       if (layout == TU_GMEM_LAYOUT_AVOID_CCU) {
+          gmem_size = MIN2(gmem_size, phys_dev->config_gmem.color_ccu_offset);

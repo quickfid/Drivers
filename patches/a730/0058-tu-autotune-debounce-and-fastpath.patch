@@ -1,0 +1,104 @@
+From: Turnip A730 <quickfid@users.noreply.github.com>
+Subject: [PATCH] tu/autotune: 2-step GMEM/SYSMEM switch debounce + zero-syscall shared_lock fast-path
+
+1. Require 2 consecutive votes past the 15% hysteresis band before flipping
+   a render pass between GMEM and SYSMEM, eliminating single-frame camera/particle
+   mode-thrash micro-stutters and avoiding steady-state atomic store dirtying
+   of last_mode/switch_votes across command-recording threads.
+2. In tu_autotune::get_optimal_mode() steady-state BANDWIDTH mode, look up
+   rp_histories under a single shared_lock: on the 7-of-8 frames where
+   should_sample() is false, compute the decision directly without taking an
+   rp_history_handle (saving 2 atomic refcount RMWs and 1 clock_gettime()
+   syscall per render pass). On the 1-in-8 sampled frame, reuse the same lookup
+   under that shared_lock without a second map probe.
+---
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index ff09fac..3690073 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -1043,6 +1043,7 @@ struct tu_autotune::rp_history {
+     private:
+       exponential_average<uint32_t> mean_samples_passed;
+       std::atomic<int8_t> last_mode { -1 };
++      std::atomic<uint8_t> switch_votes { 0u };
+       std::atomic<uint32_t> sample_counter { 0 };
+ 
+     public:
+@@ -1104,16 +1105,42 @@ struct tu_autotune::rp_history {
+             gmem_bandwidth = (gmem_bandwidth * 10 + total_draw_call_bandwidth) / 10;
+          }
+ 
+-         int8_t prev = last_mode.load(std::memory_order_relaxed);
++         const int8_t prev = last_mode.load(std::memory_order_relaxed);
+          bool select_sysmem;
+          if (prev == 0) {
+-            select_sysmem = (sysmem_bandwidth * 100) <= (gmem_bandwidth * 85);
++            const bool want_sysmem = (sysmem_bandwidth * 100) <= (gmem_bandwidth * 85);
++            if (want_sysmem) {
++               if (switch_votes.fetch_add(1u, std::memory_order_relaxed) + 1u >= 2u) {
++                  switch_votes.store(0u, std::memory_order_relaxed);
++                  last_mode.store(1, std::memory_order_relaxed);
++                  select_sysmem = true;
++               } else {
++                  select_sysmem = false;
++               }
++            } else {
++               if (switch_votes.load(std::memory_order_relaxed) != 0u)
++                  switch_votes.store(0u, std::memory_order_relaxed);
++               select_sysmem = false;
++            }
+          } else if (prev == 1) {
+-            select_sysmem = (gmem_bandwidth * 100) >= (sysmem_bandwidth * 85);
++            const bool stay_sysmem = (gmem_bandwidth * 100) >= (sysmem_bandwidth * 85);
++            if (!stay_sysmem) {
++               if (switch_votes.fetch_add(1u, std::memory_order_relaxed) + 1u >= 2u) {
++                  switch_votes.store(0u, std::memory_order_relaxed);
++                  last_mode.store(0, std::memory_order_relaxed);
++                  select_sysmem = false;
++               } else {
++                  select_sysmem = true;
++               }
++            } else {
++               if (switch_votes.load(std::memory_order_relaxed) != 0u)
++                  switch_votes.store(0u, std::memory_order_relaxed);
++               select_sysmem = true;
++            }
+          } else {
+             select_sysmem = sysmem_bandwidth <= gmem_bandwidth;
++            last_mode.store(select_sysmem ? 1 : 0, std::memory_order_relaxed);
+          }
+-         last_mode.store(select_sysmem ? 1 : 0, std::memory_order_relaxed);
+          render_mode mode = select_sysmem ? render_mode::SYSMEM : render_mode::GMEM;
+ 
+          UNUSED const VkExtent2D &extent = cmd_state->render_areas[0].extent;
+@@ -1956,6 +1983,30 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
+    else
+       key = cb_ctx.generate_rp_key(pass, framebuffer, cmd_buffer);
+ 
++   if (config.is_enabled(algorithm::BANDWIDTH) &&
++       !config.test(mod_flag::PREEMPT_OPTIMIZE) &&
++       !early_return_mode) {
++      rp_history_handle sample_handle(nullptr);
++      {
++         std::shared_lock lock(rp_mutex);
++         auto it = rp_histories->find(key);
++         if (it != rp_histories->end()) {
++            if (!it->second.bandwidth.should_sample()) {
++               return it->second.bandwidth.get_optimal_mode(
++                  it->second, cmd_state, pass, framebuffer, rp_state,
++                  device->physical_device->info->chip >= 7);
++            }
++            sample_handle = rp_history_handle(it->second);
++         }
++      }
++      if (sample_handle) {
++         rp_history &h = *sample_handle;
++         *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(sample_handle), config, rp_state->drawcall_count);
++         return h.bandwidth.get_optimal_mode(
++            h, cmd_state, pass, framebuffer, rp_state, device->physical_device->info->chip >= 7);
++      }
++   }
++
+    rp_history_handle history_handle = find_or_create_rp_history(key);
+    rp_history &history = *history_handle;
+    if (config.test(mod_flag::PREEMPT_OPTIMIZE)) {

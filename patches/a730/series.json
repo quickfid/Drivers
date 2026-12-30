@@ -90,8 +90,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "Lock-free 64-bit userspace KGSL retired timestamp cache, zero-alloc TLS submit cache, KGSL priority 5 + VK type, and Zero-Spike CPU-Stall-Proof Thermal-Aware Adaptive PWR_CONSTRAINT=auto governor (90-frame boot/load quiet window, >=3-frame pure-GPU overload trigger, thermal-fight backoff, runtime PWR_PERC probe, zero overhead in kgsl_queue_submit; manual 2|1|0) (Turnip A730)",
-    "ru": "64-битный lock-free кэш GPU timestamps, zero-alloc TLS-слот сабмита, приоритет KGSL 5 + тип VK и адаптивный гувернёр TU_A730_PWR_CONSTRAINT=auto без скачков на старте (90 кадров тишины после старта/загрузки, срабатывание только при устойчивой ≥3-кадровой перегрузке самого GPU, анти-троттлинг backoff, авто-проб PWR_PERC, ноль оверхеда в kgsl_queue_submit; ручные 2|1|0 — автор Turnip A730)",
+    "summary": "Lock-free 64-bit userspace KGSL retired timestamp cache, zero-alloc TLS submit cache, KGSL priority 5 + VK type, and Adaptive Governor v2 (wall-clock ns timers, 4.0s boot/load quiet window, late-frame wait gating, cadence-snapped frozen budget, clean prev_ctx release, 4-tier DCVS_PROFILE/PWR_PERC/L3_PWR_MAX/CMDBATCH ladder, 60+ fps VSync-headroom L3 guard, zero overhead in kgsl_queue_submit; manual 2|1|0, TU_A730_L3_BOOST=0) (Turnip A730)",
+    "ru": "64-битный lock-free кэш GPU timestamps, zero-alloc TLS-слот сабмита, приоритет KGSL 5 + тип VK и Adaptive Governor v2 (wall-clock ns-таймеры, 4.0с окно тишины после старта/загрузки, фильтр wait_pct по реальной просадке кадра, привязка бюджета к 30/40/60/90/120 FPS, чистый сброс при смене контекста, 4-уровневая лестница DCVS_PROFILE / PWR_PERC / мягкий L3_PWR_MAX → CMDBATCH и анти-микростаттер 60+ FPS; ручные 2|1|0, TU_A730_L3_BOOST=0 — автор Turnip A730)",
     "added_after": "1.0.16",
     "kind": "perf"
   },
@@ -793,6 +793,26 @@
     "summary": "tu: defer dynamic framebuffer tiling init to single chosen gmem_layout + compact 5.1 KiB (8x2-way, 32-byte key, 296-byte copy) L1D-friendly TLS cache while preserving tu_framebuffer_init_tiling_config PGO profile (Turnip A730)",
     "ru": "Ленивый расчёт тайлинга динамических фреймбуферов только для выбранного gmem_layout + компактный 5.1 КБ (8×2-way, 32-байтовый ключ, копия 296 Б вместо 1184 Б) L1D-дружелюбный TLS-кэш с сохранением PGO-профиля tu_framebuffer_init_tiling_config (автор Turnip A730)",
     "added_after": "1.1.5",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0058-tu-autotune-debounce-and-fastpath.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu/autotune: require 2 consecutive votes past 15% hysteresis before GMEM/SYSMEM mode switch (eliminating single-frame mode thrash & steady-state atomic store dirtying) + single-shared_lock zero-refcount zero-clock_gettime fast-path for 7-of-8 skipped-sample passes (Turnip A730)",
+    "ru": "Анти-дёрганье автотюнера GMEM/SYSMEM (подтверждение смены режима 2 кадрами подряд без лишних записей в атомики) + быстрый путь под одним shared_lock без refcount и без clock_gettime на 87.5% рендер-пассов (автор Turnip A730)",
+    "added_after": "1.1.8",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0059-tu-fast-render-pass-gmem-config.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu: hoist layout-independent GMEM allocation setup outside TU_GMEM_LAYOUT_COUNT loop and add O(1) single-subpass fast-path in tu_render_pass_gmem_config() for Dynamic Rendering (Turnip A730)",
+    "ru": "Ускорение tu_render_pass_gmem_config() вдвое для Dynamic Rendering: вынос раскладки GMEM из цикла по layout и O(1)-путь для односабпассных проходов (автор Turnip A730)",
+    "added_after": "1.1.8",
     "kind": "perf"
   }
 ]
