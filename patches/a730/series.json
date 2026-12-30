@@ -340,8 +340,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu: add missing integer/unorm UBWC compatibility classes (B8G8R8A8_INT, R16_INT, A2B10G10R10_INT; float-as-int classes excluded per pn6 ubwc_probe fix, Mesa MR !47708)",
-    "ru": "Расширение таблиц совместимости UBWC (Mesa MR !47708 без проблемных float→int классов): B8G8R8A8_INT, R16_INT и A2B10G10R10_INT без порчи текселей на Adreno 740",
+    "summary": "tu: add missing integer/unorm UBWC compatibility classes (B8G8R8A8_INT, R16_INT, A2B10G10R10_INT; float-as-int classes excluded per pn6 ubwc_probe fix by davdxpx, Mesa MR !47708 by rusmitkov)",
+    "ru": "Расширение таблиц совместимости UBWC (Mesa MR !47708, автор rusmitkov; удаление битых float→int классов для A740 — davdxpx / peanuts-turnip): B8G8R8A8_INT, R16_INT и A2B10G10R10_INT",
     "added_after": "1.0.41",
     "kind": "perf"
   },
@@ -420,8 +420,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu/kgsl: implement vk_device::copy_sync_payloads for zero-submit Android WSI present (peanuts-turnip)",
-    "ru": "Zero-submit present на KGSL (copy_sync_payloads): убирает лишний пустой QueueSubmit2 на каждом кадре при выводе на экран",
+    "summary": "tu/kgsl: implement vk_device::copy_sync_payloads for zero-submit Android WSI present (davdxpx / peanuts-turnip)",
+    "ru": "Zero-submit present на KGSL (copy_sync_payloads): убирает лишний пустой QueueSubmit2 на каждом кадре при выводе на экран (автор davdxpx / peanuts-turnip)",
     "added_after": "1.1.2",
     "kind": "perf"
   },
@@ -430,8 +430,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu/kgsl: implement VK_EXT_external_memory_host via KGSL userptr import with Vulkan heap budget accounting (peanuts-turnip)",
-    "ru": "Поддержка VK_EXT_external_memory_host через KGSL userptr import с учётом бюджета памяти Vulkan (zero-copy импорт буферов хоста, отключается через TU_HOST_PTR_IMPORT=0)",
+    "summary": "tu/kgsl: implement VK_EXT_external_memory_host via KGSL userptr import (davdxpx / peanuts-turnip)",
+    "ru": "Поддержка VK_EXT_external_memory_host через KGSL userptr import (zero-copy импорт буферов хоста, отключается через TU_HOST_PTR_IMPORT=0; автор davdxpx / peanuts-turnip)",
     "added_after": "1.1.2",
     "kind": "perf"
   },
@@ -440,8 +440,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu/a7xx: guard RB static config registers (0x8e00..0x8eff and RB_CCU_CNTL) with CP_COND_REG_EXEC BR thread mode (peanuts-turnip)",
-    "ru": "Ограничение записи статических RB-регистров 0x8e00..0x8eff и RB_CCU_CNTL потоком BR на A7xx — убирает прерывания AHB bus error (особенно актуально для Adreno 740 в -noPGO сборке)",
+    "summary": "tu/a7xx: guard RB static config registers (0x8e00..0x8eff and RB_CCU_CNTL) with CP_COND_REG_EXEC BR thread mode (davdxpx / peanuts-turnip)",
+    "ru": "Ограничение записи статических RB-регистров 0x8e00..0x8eff и RB_CCU_CNTL потоком BR на A7xx — убирает прерывания AHB bus error (автор davdxpx / peanuts-turnip)",
     "added_after": "1.1.2",
     "kind": "stable"
   },
@@ -450,8 +450,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu/query: add TU_OQ_WFI=2 batched occlusion-query WFI barriers and fast contiguous 32-bit partial OQ copy (peanuts-turnip)",
-    "ru": "Поддержка TU_OQ_WFI=2 (отложенный WFI-барьер occlusion queries до конца рендер-пасса) и ускоренное копирование 32-битных OQ одним резервом CS",
+    "summary": "tu/query: add TU_OQ_WFI=2 batched occlusion-query WFI barriers and fast contiguous 32-bit partial OQ copy (davdxpx / peanuts-turnip)",
+    "ru": "Поддержка TU_OQ_WFI=2 (отложенный WFI-барьер occlusion queries до конца рендер-пасса) и ускоренное копирование 32-битных OQ одним резервом CS (автор davdxpx / peanuts-turnip)",
     "added_after": "1.1.2",
     "kind": "perf"
   },
@@ -460,8 +460,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu: skip re-emitting identical bound compute shader state IB via PGO-safe noinline helper (peanuts-turnip)",
-    "ru": "Пропуск повторной отправки одинакового compute-состояния при vkCmdBindPipeline (PGO-безопасная реализация с сохранением 100% совпадения профиля)",
+    "summary": "tu: skip re-emitting identical bound compute shader state IB via PGO-safe noinline helper (davdxpx / peanuts-turnip)",
+    "ru": "Пропуск повторной отправки одинакового compute-состояния при vkCmdBindPipeline (PGO-безопасная адаптация патча davdxpx / peanuts-turnip)",
     "added_after": "1.1.2",
     "kind": "perf"
   },
@@ -470,8 +470,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu/kgsl: fix VK_EXT_external_memory_host import size (priv_len), IO-coherency + writeback flags, SVM identity VA, cached-only types, never_unmap, and heap budget exclusion (peanuts-turnip)",
-    "ru": "Исправление импорта host-памяти KGSL (priv_len=size, IOCOHERENT+WRITEBACK, SVM-адресация, never_unmap, кэшированные типы и корректный учёт бюджета кучи)",
+    "summary": "tu/kgsl: fix VK_EXT_external_memory_host import size (priv_len), IO-coherency + writeback flags, SVM identity VA, cached-only types, never_unmap, and heap budget exclusion (davdxpx / peanuts-turnip, SVM idea Evenwake)",
+    "ru": "Исправление импорта host-памяти KGSL (priv_len=size, IOCOHERENT+WRITEBACK, SVM-адресация, never_unmap, кэшированные типы и учёт бюджета кучи; автор davdxpx / peanuts-turnip, идея SVM — Evenwake)",
     "added_after": "1.1.3",
     "kind": "stable"
   },
@@ -481,7 +481,7 @@
       "a730"
     ],
     "summary": "tu/kgsl: align every BO start to a 64 KiB SMMU PTE window on A7xx/A8xx to prevent zero-read corruption (Mesa issue 16460, Artem Peshkov)",
-    "ru": "Выравнивание старта каждого BO по 64 КБ окну SMMU PTE на A7xx/A8xx — фикс случайных нулевых чтений страниц на A730/A740/A750 (Mesa #16460)",
+    "ru": "Выравнивание старта каждого BO по 64 КБ окну SMMU PTE на A7xx/A8xx — фикс случайных нулевых чтений страниц на A730/A740/A750 (Mesa #16460, автор Artem Peshkov, через davdxpx)",
     "added_after": "1.1.3",
     "kind": "render"
   },
@@ -491,7 +491,7 @@
       "a730"
     ],
     "summary": "tu/kgsl: align >=64 KiB and >=1 MiB BOs so the Adreno GPU MMU maps them as big TLB pages (Turnip Duo)",
-    "ru": "Выравнивание крупных BO (>=64 КБ и >=1 МБ) под большие страницы GPU TLB — меньше промахов MMU и ниже трафик памяти",
+    "ru": "Выравнивание крупных BO (>=64 КБ и >=1 МБ) под большие страницы GPU TLB — меньше промахов MMU и ниже трафик памяти (автор chendo24)",
     "added_after": "1.1.3",
     "kind": "perf"
   },
@@ -501,7 +501,7 @@
       "a730"
     ],
     "summary": "ir3/legalize: keep full 4-of-4 quad helper lanes for fragment shader OPC_SHFL and OPC_MOVS (Turnip Duo)",
-    "ru": "Сохранение полных 4-из-4 helper-лейнов квада для фрагментных shuffle/movs (OPC_SHFL/OPC_MOVS) — правильная работа subgroup-операций",
+    "ru": "Сохранение полных 4-из-4 helper-лейнов квада для фрагментных shuffle/movs (OPC_SHFL/OPC_MOVS) — правильная работа subgroup-операций (автор chendo24)",
     "added_after": "1.1.3",
     "kind": "render"
   },
@@ -510,8 +510,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu/lrz: preserve hardware LRZ when vkCmdClearAttachments clears the full depth attachment before the first draw (peanuts-turnip)",
-    "ru": "Сохранение аппаратного LRZ, когда vkCmdClearAttachments полностью очищает буфер глубины до первого draw-вызова",
+    "summary": "tu/lrz: preserve hardware LRZ when vkCmdClearAttachments clears the full depth attachment before the first draw (davdxpx / peanuts-turnip)",
+    "ru": "Сохранение аппаратного LRZ, когда vkCmdClearAttachments полностью очищает буфер глубины до первого draw-вызова (автор davdxpx / peanuts-turnip)",
     "added_after": "1.1.3",
     "kind": "perf"
   },
@@ -521,7 +521,7 @@
       "a730"
     ],
     "summary": "tu: skip full shader-cache invalidation for sparseResidencyAliased on barriers when no aliased buffers or images exist (Turnip Duo)",
-    "ru": "Отмена лишнего сброса кэша шейдеров под sparseResidencyAliased на барьерах, пока в игре нет sparse-aliased ресурсов",
+    "ru": "Отмена лишнего сброса кэша шейдеров под sparseResidencyAliased на барьерах, пока в игре нет sparse-aliased ресурсов (автор chendo24)",
     "added_after": "1.1.3",
     "kind": "perf"
   },
@@ -531,7 +531,7 @@
       "a730"
     ],
     "summary": "tu/lrz: keep LRZ writes active after a stencil-tested draw that does not write depth (Turnip Duo)",
-    "ru": "Сохранение записи LRZ после stencil-draw без записи глубины — меньше лишней перерисовки пикселей",
+    "ru": "Сохранение записи LRZ после stencil-draw без записи глубины — меньше лишней перерисовки пикселей (нашёл chendo24, реализация davdxpx)",
     "added_after": "1.1.3",
     "kind": "perf"
   },
@@ -541,7 +541,7 @@
       "a730"
     ],
     "summary": "tu: emit SP_PS_INSTR_SIZE register context roll between compute dispatches only when instruction size grows (Boboetto)",
-    "ru": "Обновление SP_PS_INSTR_SIZE между compute-диспатчами только при росте размера шейдера — убирает лишние context-roll простои GPU",
+    "ru": "Обновление SP_PS_INSTR_SIZE между compute-диспатчами только при росте размера шейдера — убирает лишние context-roll простои GPU (автор Boboetto / TLOU2-ARM-Launcher)",
     "added_after": "1.1.3",
     "kind": "perf"
   },
@@ -551,7 +551,7 @@
       "a730"
     ],
     "summary": "vulkan/runtime: avoid touching queue/timeline sync objects after VK_ERROR_DEVICE_LOST and wake waiters cleanly (Turnip Duo)",
-    "ru": "Защита объектов синхронизации Vulkan (queue/timeline) от краша при потере GPU (VK_ERROR_DEVICE_LOST)",
+    "ru": "Защита объектов синхронизации Vulkan (queue/timeline) от краша при потере GPU (VK_ERROR_DEVICE_LOST; автор chendo24)",
     "added_after": "1.1.3",
     "kind": "stable"
   },
@@ -560,8 +560,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu: treat VK_COMPARE_OP_EQUAL as non-depth-writing to preserve Early-Z and LRZ (PGO-safe branchless tu6_writes_depth, peanuts-turnip)",
-    "ru": "Тест глубины VK_COMPARE_OP_EQUAL больше не выключает Early-Z и запись LRZ (branchless-реализация с 100% сохранением PGO)",
+    "summary": "tu: treat VK_COMPARE_OP_EQUAL as non-depth-writing to preserve Early-Z and LRZ (PGO-safe branchless tu6_writes_depth, davdxpx / peanuts-turnip)",
+    "ru": "Тест глубины VK_COMPARE_OP_EQUAL больше не выключает Early-Z и запись LRZ (branchless PGO-адаптация патча davdxpx / peanuts-turnip)",
     "added_after": "1.1.3",
     "kind": "perf"
   },
@@ -570,8 +570,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu/lrz: disable LRZ only for the current draw when a fragment shader has side effects but does not write depth (peanuts-turnip)",
-    "ru": "Фрагментный шейдер с побочными эффектами без записи глубины отключает LRZ только для своего draw, а не для всего пасса",
+    "summary": "tu/lrz: disable LRZ only for the current draw when a fragment shader has side effects but does not write depth (davdxpx / peanuts-turnip)",
+    "ru": "Фрагментный шейдер с побочными эффектами без записи глубины отключает LRZ только для своего draw, а не для всего пасса (автор davdxpx / peanuts-turnip)",
     "added_after": "1.1.3",
     "kind": "perf"
   },
@@ -581,7 +581,7 @@
       "a730"
     ],
     "summary": "ir3: skip compiling unused safe_const_variant for standalone vertex shaders up to half pipeline constlen (Turnip Duo)",
-    "ru": "Пропуск компиляции неиспользуемого safe_const_variant для одиночных вершинных шейдеров — до 2x быстрее компиляция VS",
+    "ru": "Пропуск компиляции неиспользуемого safe_const_variant для одиночных вершинных шейдеров — до 2x быстрее компиляция VS (автор chendo24)",
     "added_after": "1.1.3",
     "kind": "perf"
   },
@@ -590,8 +590,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "ir3: disable z-column order on 2D compute dispatches (num_groups[2] <= 1) for UBWC-friendly workgroup tile height (peanuts-turnip)",
-    "ru": "Выбор UBWC-дружественной высоты тайла для 2D compute-диспатчей (num_groups[2] <= 1) — лучше попадание в кэш сжатых текстур",
+    "summary": "ir3: disable z-column order on 2D compute dispatches (num_groups[2] <= 1) for UBWC-friendly workgroup tile height (davdxpx / peanuts-turnip)",
+    "ru": "Выбор UBWC-дружественной высоты тайла для 2D compute-диспатчей (num_groups[2] <= 1) — лучше попадание в кэш сжатых текстур (автор davdxpx / peanuts-turnip)",
     "added_after": "1.1.3",
     "kind": "perf"
   },
@@ -601,7 +601,7 @@
       "a730"
     ],
     "summary": "freedreno/fdl: use 64-bit offsets and sizes in fdl_slice to avoid 32-bit overflow on very large textures (Mesa 504d74817c)",
-    "ru": "64-битные смещения и размеры в fdl_slice — защита от 32-битного переполнения на сверхкрупных текстурах",
+    "ru": "64-битные смещения и размеры в fdl_slice — защита от 32-битного переполнения на сверхкрупных текстурах (автор Birk Skyum)",
     "added_after": "1.1.3",
     "kind": "stable"
   },
@@ -611,7 +611,7 @@
       "a730"
     ],
     "summary": "tu: reject images exceeding maxResourceSize with VK_ERROR_OUT_OF_DEVICE_MEMORY (Mesa a90d9204b2)",
-    "ru": "Корректный отказ при создании изображений больше maxResourceSize вместо переполнения",
+    "ru": "Корректный отказ при создании изображений больше maxResourceSize вместо переполнения (автор Birk Skyum)",
     "added_after": "1.1.3",
     "kind": "stable"
   },
@@ -621,7 +621,7 @@
       "a730"
     ],
     "summary": "ir3: reject shaders that exceed hardware max_pvtmem_size cleanly instead of crashing later (Mesa d0af0d6e09)",
-    "ru": "Отклонение шейдеров, превышающих аппаратный лимит pvtmem, без последующего падения драйвера",
+    "ru": "Отклонение шейдеров, превышающих аппаратный лимит pvtmem, без последующего падения драйвера (автор Rob Clark / Qualcomm)",
     "added_after": "1.1.3",
     "kind": "stable"
   },
@@ -631,7 +631,7 @@
       "a730"
     ],
     "summary": "ir3/analyze_ubo_ranges: prevent 32-bit overflow of UBO range end on large out-of-bounds offsets (Mesa 3b9f453272)",
-    "ru": "Фикс 32-битного переполнения конца диапазона в ir3/analyze_ubo_ranges",
+    "ru": "Фикс 32-битного переполнения конца диапазона в ir3/analyze_ubo_ranges (автор Job Noorman / Igalia)",
     "added_after": "1.1.3",
     "kind": "stable"
   },
@@ -641,7 +641,7 @@
       "a730"
     ],
     "summary": "tu/lrz: disable LRZ writes when a subsequent subpass drops earlier color attachments (Mesa MR 47417, not merged upstream)",
-    "ru": "Отключение записи LRZ при сужении списка color-аттачментов в следующем сабпассе (обязательная пара для MR !47371)",
+    "ru": "Отключение записи LRZ при сужении списка color-аттачментов в следующем сабпассе (обязательная пара для MR !47371; автор Danylo Piliaiev / Igalia)",
     "added_after": "1.1.3",
     "kind": "render"
   },
@@ -651,7 +651,7 @@
       "a730"
     ],
     "summary": "ir3: disable early preamble for vertex/tess/geom stages with constlen > 256 to prevent constant overwrite corruption (Mesa MR 47042, not merged upstream)",
-    "ru": "Защита early_preamble для VS/tess/GS с >256 константами (Mesa #12957) — убирает порчу констант в скиннинг-шейдерах на A7xx",
+    "ru": "Защита early_preamble для VS/tess/GS с >256 константами (Mesa #12957, скиннинг-шейдеры на A7xx; автор Ali Milhim, через chendo24)",
     "added_after": "1.1.3",
     "kind": "render"
   },
@@ -661,7 +661,7 @@
       "a730"
     ],
     "summary": "tu: reset early preamble registers at render pass start via ATTRIBUTE_NOINLINE helper (Mesa MR 42153, not merged upstream)",
-    "ru": "Сброс регистров early_preamble в начале каждого рендер-пасса (PGO-безопасный noinline) — защита от запуска преамбулы со старыми дескрипторами",
+    "ru": "Сброс регистров early_preamble в начале каждого рендер-пасса (PGO-безопасный noinline; автор Connor Abbott, через chendo24 и davdxpx)",
     "added_after": "1.1.3",
     "kind": "stable"
   },
@@ -671,7 +671,7 @@
       "a730"
     ],
     "summary": "tu: cleanly handle NULL shader variants and failed compilations without dereferencing NULL or leaking cache objects (Mesa MR 47794, not merged upstream)",
-    "ru": "Безопасная обработка проваленной компиляции шейдеров без разыменования NULL и утечек объектов кэша",
+    "ru": "Безопасная обработка проваленной компиляции шейдеров без разыменования NULL и утечек объектов кэша (автор Enver Ikromov)",
     "added_after": "1.1.3",
     "kind": "stable"
   },
@@ -681,7 +681,7 @@
       "a730"
     ],
     "summary": "ir3/analyze_ubo_ranges: include global BASE offset for uniform global loads (Mesa MR 47856, not merged upstream)",
-    "ru": "Учёт смещения global BASE в ir3/analyze_ubo_ranges для корректного lowering uniform global loads",
+    "ru": "Учёт смещения global BASE в ir3/analyze_ubo_ranges для корректного lowering uniform global loads (автор Job Noorman / Igalia)",
     "added_after": "1.1.3",
     "kind": "render"
   },
@@ -691,7 +691,7 @@
       "a730"
     ],
     "summary": "nir/lower_mem_access_bit_sizes: preserve range bounds on split memory loads and guard unknown push-constant ranges (Mesa MR 45698, not merged upstream)",
-    "ru": "Сохранение границ диапазона при разбиении чтений памяти в NIR и защита неизвестного диапазона push-констант",
+    "ru": "Сохранение границ диапазона при разбиении чтений памяти в NIR и защита неизвестного диапазона push-констант (автор Daniel Schürmann)",
     "added_after": "1.1.3",
     "kind": "render"
   },
@@ -701,7 +701,7 @@
       "a730"
     ],
     "summary": "ir3/legalize: defer unused block removal in opt_jump() to significantly speed up compilation of large shaders (Mesa MR 47855, not merged upstream)",
-    "ru": "Отложенное удаление неиспользуемых блоков в ir3/opt_jump() — ускорение компиляции тяжёлых шейдеров до ~37%",
+    "ru": "Отложенное удаление неиспользуемых блоков в ir3/opt_jump() — ускорение компиляции тяжёлых шейдеров до ~37% (автор Artem Peshkov)",
     "added_after": "1.1.3",
     "kind": "perf"
   },
@@ -711,7 +711,7 @@
       "a730"
     ],
     "summary": "freedreno: enable ubwc_coherency_quirk on Adreno 735 to prevent stale compressed shader writes (Mesa MR 47689, not merged upstream)",
-    "ru": "Включён ubwc_coherency_quirk для Adreno 735 (для универсальной -noPGO сборки на SD 8s Gen 3)",
+    "ru": "Включён ubwc_coherency_quirk для Adreno 735 в универсальной -noPGO сборке (автор Sangeetha Pokala / Qualcomm)",
     "added_after": "1.1.3",
     "kind": "render"
   },
@@ -721,7 +721,7 @@
       "a730"
     ],
     "summary": "nir/algebraic: share paged automaton tables to shrink libvulkan_freedreno.so by ~0.7 MiB (Mesa MR 46065, not merged upstream)",
-    "ru": "Общие таблицы NIR-автомата: уменьшение размера драйвера libvulkan_freedreno.so на ~0.7 МБ (меньше расход ОЗУ и кэша инструкций)",
+    "ru": "Общие таблицы NIR-автомата: уменьшение размера libvulkan_freedreno.so на ~0.7 МБ (автор Aras Pranckevicius)",
     "added_after": "1.1.3",
     "kind": "perf"
   }

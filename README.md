@@ -55,14 +55,14 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 | **Полный цикл кадра (`p90`)** | `16.30–16.95 мс` | **`15.80 мс` (-0.50…1.15 мс)** |
 | **Среднее потребление / пик SoC** | — | **`3.28 Вт` / `64 °C`** *(0% троттлинга)* |
 
-### Что нового в `v1.1.4` (26 патчей из `pn5/pn6`, Turnip Duo и Mesa MRs)
+### Что нового в `v1.1.4` (26 патчей — 100% PGO)
 
-- **Память KGSL и GPU TLB:** починен `VK_EXT_external_memory_host` (`priv_len = size`, `IOCOHERENT | WRITEBACK`, SVM `USE_CPU_MAP`, `never_unmap`, кэшированные типы и учёт бюджета), добавлены **64 КБ окна SMMU PTE** (`Mesa #16460`) и **большие страницы GPU TLB (`64 КБ` / `1 МБ`)**.
-- **GPU LRZ / Early-Z, Compute и барьеры:** 4 патча сохранения LRZ/Early-Z (`vkCmdClearAttachments` до draw, stencil без depth write, branchless `VK_COMPARE_OP_EQUAL` со 100% PGO, FS side-effects без depth write), `SP_PS_INSTR_SIZE` context-roll только при росте compute-шейдера, UBWC-тайлы для 2D dispatch и пропуск лишнего сброса кэша на барьерах без `sparseResidencyAliased`.
-- **Компилятор и размер `.so`:** пропуск лишнего `safe_const_variant` для VS, ускорение `opt_jump` (**MR `!47855`**, до −37% времени компиляции больших шейдеров) и общие таблицы NIR (**MR `!46065`**, `−0.7 МБ`).
-- **Корректность и стабильность:** удалены битые float→int классы UBWC из `!47708` (фикс на Adreno 740), добавлен `ubwc_coherency_quirk` для A735 (`!47689`), защита `early_preamble` (`!47042`, `noinline` `!42153`), полные helper-лейны для `SHFL`/`MOVS`, защита при `DEVICE_LOST` и свежие бэкпорты Mesa (`504d7481`, `a90d9204`, `d0af0d6e`, `3b9f4532`, `!47417`, `!47794`, `!47856`, `!45698`).
+- **Память KGSL и GPU TLB:** починен `VK_EXT_external_memory_host` (`priv_len = size`, `IOCOHERENT | WRITEBACK`, SVM `USE_CPU_MAP`, `never_unmap`, кэшированные типы и учёт бюджета — **davdxpx / peanuts-turnip**, идея SVM — **Evenwake**), добавлены **64 КБ окна SMMU PTE** (`Mesa #16460` — **Artem Peshkov**) и **большие страницы GPU TLB (`64 КБ` / `1 МБ`)** (**chendo24 / Turnip Duo**).
+- **GPU LRZ / Early-Z, Compute и барьеры:** 4 патча сохранения LRZ/Early-Z (`vkCmdClearAttachments` до draw — **davdxpx**, stencil без depth write — **chendo24 / davdxpx**, branchless `VK_COMPARE_OP_EQUAL` со 100% PGO — **davdxpx**, FS side-effects без depth write — **davdxpx**), `SP_PS_INSTR_SIZE` context-roll только при росте compute-шейдера (**Boboetto / TLOU2-ARM-Launcher**), UBWC-тайлы для 2D dispatch (**davdxpx**) и пропуск лишнего сброса кэша на барьерах без `sparseResidencyAliased` (**chendo24 / Turnip Duo**).
+- **Компилятор и размер `.so`:** пропуск лишнего `safe_const_variant` для VS (**chendo24**), ускорение `opt_jump` (**Mesa MR `!47855`** — **Artem Peshkov**, до −37% времени компиляции больших шейдеров) и общие таблицы NIR (**Mesa MR `!46065`** — **Aras Pranckevicius**, `−0.7 МБ`).
+- **Корректность и стабильность:** удалены битые float→int классы UBWC из `!47708` (**rusmitkov**, фикс на A740 — **davdxpx**), добавлен `ubwc_coherency_quirk` для A735 (**Sangeetha Pokala / Qualcomm**, `!47689`), защита `early_preamble` (`!47042` — **Ali Milhim**; `noinline` `!42153` — **Connor Abbott**), полные helper-лейны для `SHFL`/`MOVS` и защита при `DEVICE_LOST` (**chendo24**), а также бэкпорты Mesa: `504d7481` / `a90d9204` (**Birk Skyum**), `d0af0d6e` (**Rob Clark**), `3b9f4532` / `!47856` (**Job Noorman**), `!47417` (**Danylo Piliaiev**), `!47794` (**Enver Ikromov**), `!45698` (**Daniel Schürmann**).
 
-### Что было добавлено в `v1.1.3`
+### Что было добавлено в `v1.1.3` (**davdxpx / peanuts-turnip**)
 
 - **Zero-submit present (`tu_knl_kgsl.cc`):** `vk_device::copy_sync_payloads` убирает пустой `QueueSubmit2` на каждом `vkQueuePresentKHR` (в паре с 0/1-wait fast-path в `kgsl_syncobj_merge`).
 - **`VK_EXT_external_memory_host` (`tu_knl_kgsl.cc` / `tu_device.cc`):** KGSL userptr import (`meta.json: "supportsHostPtrImport": true`, отключается через `TU_HOST_PTR_IMPORT=0`).
@@ -177,14 +177,14 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 | **Full frame pipeline (`p90`)** | `16.30–16.95 ms` | **`15.80 ms` (-0.50–1.15 ms)** |
 | **Average power / peak SoC** | — | **`3.28 W` / `64 °C`** *(0% throttling)* |
 
-### What's New in `v1.1.4` (26 Patches from `pn5/pn6`, Turnip Duo & Mesa MRs)
+### What's New in `v1.1.4` (26 Patches — 100% PGO)
 
-- **KGSL Memory & GPU TLB:** Fixed `VK_EXT_external_memory_host` (`priv_len = size`, `IOCOHERENT | WRITEBACK`, SVM `USE_CPU_MAP`, `never_unmap`, cached-only memory types, heap budget exclusion); added **64 KiB SMMU PTE windows** (`Mesa #16460`) and **big GPU TLB pages (`64 KiB` / `1 MiB`)**.
-- **GPU LRZ / Early-Z, Compute & Barriers:** 4 hardware LRZ/Early-Z preservation patches (full depth clear before draws, stencil-without-depth-write, branchless PGO-safe `VK_COMPARE_OP_EQUAL`, FS side-effects without depth write); monotonic `SP_PS_INSTR_SIZE` context-roll elimination for compute dispatches; UBWC-friendly 2D dispatch tile height; skip shader-cache invalidation on barriers when no `sparseResidencyAliased` resources exist.
-- **Shader Compiler & Footprint:** Skip unused `safe_const_variant` on standalone VS, **Mesa MR `!47855`** (`opt_jump` ~37% faster large-shader compiles), and **Mesa MR `!46065`** (`-0.7 MiB` `.so` size via shared NIR algebraic tables).
-- **Correctness & Stability:** Removed corrupted float→int UBWC classes from `!47708` (Adreno 740 fix), added `ubwc_coherency_quirk` for Adreno 735 (`!47689`), hardened `early_preamble` (`!47042`, `noinline` `!42153`), full 4-of-4 helper lanes for `OPC_SHFL`/`OPC_MOVS`, `VK_ERROR_DEVICE_LOST` sync protection, plus upstream Mesa backports (`504d7481`, `a90d9204`, `d0af0d6e`, `3b9f4532`, `!47417`, `!47794`, `!47856`, `!45698`).
+- **KGSL Memory & GPU TLB:** Fixed `VK_EXT_external_memory_host` (`priv_len = size`, `IOCOHERENT | WRITEBACK`, SVM `USE_CPU_MAP`, `never_unmap`, cached-only memory types, heap budget exclusion — **davdxpx / peanuts-turnip**, SVM idea **Evenwake**); added **64 KiB SMMU PTE windows** (`Mesa #16460` — **Artem Peshkov**) and **big GPU TLB pages (`64 KiB` / `1 MiB`)** (**chendo24 / Turnip Duo**).
+- **GPU LRZ / Early-Z, Compute & Barriers:** 4 hardware LRZ/Early-Z preservation patches (full depth clear before draws — **davdxpx**, stencil-without-depth-write — **chendo24 / davdxpx**, branchless PGO-safe `VK_COMPARE_OP_EQUAL` — **davdxpx**, FS side-effects without depth write — **davdxpx**); monotonic `SP_PS_INSTR_SIZE` context-roll elimination for compute dispatches (**Boboetto / TLOU2-ARM-Launcher**); UBWC-friendly 2D dispatch tile height (**davdxpx**); skip shader-cache invalidation on barriers when no `sparseResidencyAliased` resources exist (**chendo24 / Turnip Duo**).
+- **Shader Compiler & Footprint:** Skip unused `safe_const_variant` on standalone VS (**chendo24**), **Mesa MR `!47855`** (**Artem Peshkov**, `opt_jump` ~37% faster large-shader compiles), and **Mesa MR `!46065`** (**Aras Pranckevicius**, `-0.7 MiB` `.so` size via shared NIR algebraic tables).
+- **Correctness & Stability:** Removed corrupted float→int UBWC classes from `!47708` (**rusmitkov**, A740 fix **davdxpx**), added `ubwc_coherency_quirk` for Adreno 735 (**Sangeetha Pokala / Qualcomm**, `!47689`), hardened `early_preamble` (`!47042` **Ali Milhim**, `noinline` `!42153` **Connor Abbott**), full 4-of-4 helper lanes for `OPC_SHFL`/`OPC_MOVS` and `VK_ERROR_DEVICE_LOST` sync protection (**chendo24**), plus upstream Mesa backports: `504d7481` / `a90d9204` (**Birk Skyum**), `d0af0d6e` (**Rob Clark**), `3b9f4532` / `!47856` (**Job Noorman**), `!47417` (**Danylo Piliaiev**), `!47794` (**Enver Ikromov**), `!45698` (**Daniel Schürmann**).
 
-### Added in `v1.1.3`
+### Added in `v1.1.3` (**davdxpx / peanuts-turnip**)
 
 - **Zero-submit present (`tu_knl_kgsl.cc`):** Implements `vk_device::copy_sync_payloads` to eliminate the empty `QueueSubmit2` round-trip on every `vkQueuePresentKHR` (paired with our 0/1-wait `kgsl_syncobj_merge` fast-path).
 - **`VK_EXT_external_memory_host` (`tu_knl_kgsl.cc` / `tu_device.cc`):** Adds KGSL userptr import (`meta.json: "supportsHostPtrImport": true`; opt-out via `TU_HOST_PTR_IMPORT=0`).
@@ -204,7 +204,7 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 - **Context-only `TU_A730_PWR_CONSTRAINT=2` enabled by default:** Keeps `KGSL_CONTEXT_PWR_CONSTRAINT` while dropping redundant per-submit `KGSL_CMDBATCH_PWR_CONSTRAINT` flags via a branchless, PGO-safe path *(overridable via `=1` or `=0`)*.
 - **Clean PGO refresh (`1.12B` counts):** Fixed `tu_pgo_flush.py` with a `noinline` helper so `kgsl_queue_submit` preserves its CFG hash, added a strict CI PGO freshness gate, and recorded fresh *BotW* + *Super Mario Odyssey* profiles.
-- **Long-session stability hardening:** Full `kgsl_submit_reset()` on TLS submit slots, `64 KiB` cap on `push_set.mapped_ptr` reuse, upstream **Mesa `6bdce2d3`** (reserve Vulkan heap budget before allocating BO), **Mesa MR `!47634`** (partially-overlapping src/dst RA spilling fix), and **Mesa MR `!46706`** (`ir3_merge_regs` tied dst/src offset fix for SSBO/image atomics).
+- **Long-session stability hardening:** Full `kgsl_submit_reset()` on TLS submit slots, `64 KiB` cap on `push_set.mapped_ptr` reuse, upstream **Mesa `6bdce2d3`** (**Birk Skyum**), **Mesa MR `!47634`**, and **Mesa MR `!46706`** (**Ali Milhim**).
 
 ### Installation (Peanuts Native)
 1. Download the `.zip` (do not extract) → **Settings → Graphics → GPU driver → From a file**.
@@ -215,4 +215,4 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 ---
 
-**Credits:** [Mesa / Freedreno / Turnip](https://gitlab.freedesktop.org/mesa/mesa) · [Droid-Deck/Drivers](https://github.com/Droid-Deck/Drivers) · [davdxpx/peanuts-turnip](https://github.com/davdxpx/peanuts-turnip) · ARMSX2 Turnip (Brian Degenhardt) · Leb-Sun · [faux123](https://github.com/faux123/turnip-faux123-driver) · Qualcomm · Igalia
+**Credits:** [Mesa / Freedreno / Turnip](https://gitlab.freedesktop.org/mesa/mesa) · [Droid-Deck/Drivers](https://github.com/Droid-Deck/Drivers) · [davdxpx/peanuts-turnip](https://github.com/davdxpx/peanuts-turnip) · [chendo24 (Turnip Duo)](https://github.com/chendo24/turnip-adreno722-duo) · Boboetto (TLOU2-ARM-Launcher) · Evenwake · ARMSX2 Turnip (Brian Degenhardt) · Leb-Sun · [faux123](https://github.com/faux123/turnip-faux123-driver) · Artem Peshkov · Birk Skyum · Rob Clark · Job Noorman · Danylo Piliaiev · Ali Milhim · Connor Abbott · Enver Ikromov · Daniel Schürmann · Sangeetha Pokala · Aras Pranckevicius · rusmitkov · Qualcomm · Igalia
