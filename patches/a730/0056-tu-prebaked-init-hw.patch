@@ -9,7 +9,7 @@ tu_disable_draw_states) ~900-1800 times per second.
 
 Lazily record this device-constant packet block once on the first primary
 command buffer (lock-free 3-state atomic capture in struct tu_device, guarded
-by cs->mode == TU_CS_MODE_GROW, !dbg_cmdbuf_stomp_cs, !TU_DEBUG(SYNC),
+by cs->mode == TU_CS_MODE_GROW, !dbg_cmdbuf_stomp_cs, !TU_DEBUG(SYNCDRAW),
 !TU_BREADCRUMBS_ENABLED, and contiguous-chunk verification) and replay it via
 a single tu_cs_reserve() + memcpy() on subsequent command buffers.
 
@@ -54,7 +54,7 @@ index 1111111..2222222 100644
 +   const bool can_use_template =
 +      cs->mode == TU_CS_MODE_GROW &&
 +      !dev->dbg_cmdbuf_stomp_cs &&
-+      !TU_DEBUG(SYNC);
++      !TU_DEBUG(SYNCDRAW);
 +#else
 +   const bool can_use_template = false;
 +#endif
