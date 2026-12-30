@@ -20,7 +20,7 @@ diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.
 index a570864..0f0dfcf 100644
 --- a/src/freedreno/vulkan/tu_shader.cc
 +++ b/src/freedreno/vulkan/tu_shader.cc
-@@ -4019,8 +4019,45 @@ tu_compile_shaders(struct tu_device *device,
+@@ -4019,8 +4019,47 @@ tu_compile_shaders(struct tu_device *device,
        stage_feedbacks[stage].duration += os_time_get_nano() - stage_start;
     }
  
@@ -31,38 +31,41 @@ index a570864..0f0dfcf 100644
 +    * temporary empty noop_fs so Mesa's standard varying optimizer strips dead
 +    * outputs while preserving POS/PSIZ/LAYER/VIEWPORT/CLIP/CULL/SHADING_RATE.
 +    */
-+   nir_shader *depth_only_fs = NULL;
-+   if (exact_safe_constlen && !serialized_nir_out && !nir[MESA_SHADER_FRAGMENT]) {
-+      mesa_shader_stage last_geom = MESA_SHADER_NONE;
-+      if (nir[MESA_SHADER_GEOMETRY])
-+         last_geom = MESA_SHADER_GEOMETRY;
-+      else if (nir[MESA_SHADER_TESS_EVAL])
-+         last_geom = MESA_SHADER_TESS_EVAL;
-+      else if (nir[MESA_SHADER_VERTEX])
-+         last_geom = MESA_SHADER_VERTEX;
++   {
++      nir_shader *depth_only_fs = NULL;
++      if (exact_safe_constlen && !serialized_nir_out && !nir[MESA_SHADER_FRAGMENT]) {
++         mesa_shader_stage last_geom = MESA_SHADER_NONE;
++         if (nir[MESA_SHADER_GEOMETRY])
++            last_geom = MESA_SHADER_GEOMETRY;
++         else if (nir[MESA_SHADER_TESS_EVAL])
++            last_geom = MESA_SHADER_TESS_EVAL;
++         else if (nir[MESA_SHADER_VERTEX])
++            last_geom = MESA_SHADER_VERTEX;
 +
-+      if (last_geom != MESA_SHADER_NONE &&
-+          !nir[last_geom]->xfb_info &&
-+          !nir[last_geom]->info.has_transform_feedback_varyings) {
-+         const nir_shader_compiler_options *nir_options =
-+            ir3_get_compiler_options(device->compiler);
-+         nir_builder fs_b = nir_builder_init_simple_shader(
-+            MESA_SHADER_FRAGMENT, nir_options, "noop_fs");
-+         depth_only_fs = fs_b.shader;
-+         nir_shader_gather_info(depth_only_fs,
-+                                nir_shader_get_entrypoint(depth_only_fs));
-+         ir3_nir_lower_io(depth_only_fs);
-+         nir[MESA_SHADER_FRAGMENT] = depth_only_fs;
++         if (last_geom != MESA_SHADER_NONE &&
++             !nir[last_geom]->xfb_info &&
++             !nir[last_geom]->info.has_transform_feedback_varyings) {
++            const nir_shader_compiler_options *nir_options =
++               ir3_get_compiler_options(device->compiler);
++            nir_builder fs_b = nir_builder_init_simple_shader(
++               MESA_SHADER_FRAGMENT, nir_options, "noop_fs");
++            depth_only_fs = fs_b.shader;
++            nir_shader_gather_info(depth_only_fs,
++                                   nir_shader_get_entrypoint(depth_only_fs));
++            ir3_nir_lower_io(depth_only_fs);
++            nir[MESA_SHADER_FRAGMENT] = depth_only_fs;
++         }
++      }
++
++      tu_link_shaders(device, nir, MESA_SHADER_STAGES);
++
++      if (depth_only_fs) {
++         nir[MESA_SHADER_FRAGMENT] = NULL;
++         ralloc_free(depth_only_fs);
 +      }
 +   }
-+
-    tu_link_shaders(device, nir, MESA_SHADER_STAGES);
+-   tu_link_shaders(device, nir, MESA_SHADER_STAGES);
  
-+   if (depth_only_fs) {
-+      nir[MESA_SHADER_FRAGMENT] = NULL;
-+      ralloc_free(depth_only_fs);
-+   }
-+
     if (serialized_nir_out) {
        for (mesa_shader_stage stage = MESA_SHADER_VERTEX;
             stage < MESA_SHADER_STAGES; stage = static_cast<mesa_shader_stage>(stage + 1)) {
