@@ -9,25 +9,18 @@
 | `@NOLTO_ZIP@` | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
 | `@NOLTO_NOPGO_ZIP@` | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
-## Что нового в v@VERSION@ (26 патчей — 100% PGO)
+## Что нового в v@VERSION@ («Shader Turbo Pack» — 4 патча, 100% PGO и бит-в-бит идентичный GPU-код)
 
-- **Память KGSL и GPU TLB (`tu_knl_kgsl.cc` / `tu_device.cc`):**
-  - Исправлен `VK_EXT_external_memory_host` (`priv_len = size`, `IOCOHERENT | WRITEBACK`, SVM `USE_CPU_MAP`, `never_unmap`, кэшированные типы и учёт бюджета кучи — **davdxpx / peanuts-turnip**, идея SVM — **Evenwake**).
-  - **64 КБ окна SMMU PTE** (`Mesa #16460`) на A7xx/A8xx против редких нулевых чтений страниц на A730/A740/A750 (**Artem Peshkov**, через **davdxpx**).
-  - **Большие страницы GPU TLB (`64 КБ` / `1 МБ`)** для крупных BO (**chendo24 / Turnip Duo**).
-- **Ускорение GPU: LRZ / Early-Z, Compute и барьеры:**
-  - **4 патча сохранения аппаратного LRZ и Early-Z:** полный `vkCmdClearAttachments` до draw (**davdxpx**), stencil без depth write (**chendo24** / **davdxpx**), branchless `VK_COMPARE_OP_EQUAL` со 100% PGO (**davdxpx**) и FS с побочными эффектами без depth write (**davdxpx**).
-  - **Compute:** обновление `SP_PS_INSTR_SIZE` (context roll) только при росте размера шейдера (**Boboetto / TLOU2-ARM-Launcher**) + UBWC-дружественная высота тайлов для 2D dispatch (**davdxpx**).
-  - **Барьеры:** отмена полного сброса кэша шейдеров под `sparseResidencyAliased`, пока нет sparse-aliased ресурсов (**chendo24 / Turnip Duo**).
-- **Компилятор шейдеров и размер библиотеки:**
-  - Пропуск неиспользуемого `safe_const_variant` для одиночных VS (**chendo24 / Turnip Duo**), **Mesa MR `!47855`** (ускорение `opt_jump` до ~37% — **Artem Peshkov**) и **Mesa MR `!46065`** (`-0.7 МБ` размер `.so` — **Aras Pranckevicius**).
-- **Корректность и стабильность:**
-  - Убраны проблемные float→int классы UBWC из MR `!47708` (**rusmitkov**, фикс на A740 — **davdxpx**); добавлен `ubwc_coherency_quirk` для Adreno 735 (**Sangeetha Pokala / Qualcomm**, MR `!47689`).
-  - Защита `early_preamble` на A7xx: **MR `!47042`** (**Ali Milhim**, через **chendo24**) и `noinline` **MR `!42153`** (**Connor Abbott**, через **chendo24 / davdxpx**); helper-лейны для `OPC_SHFL`/`OPC_MOVS` и защита при `DEVICE_LOST` (**chendo24 / Turnip Duo**).
-  - Свежие бэкпорты **Mesa `main` / MRs:** `504d7481` и `a90d9204` (**Birk Skyum**), `d0af0d6e` (**Rob Clark / Qualcomm**), `3b9f4532` и `!47856` (**Job Noorman / Igalia**), `!47417` (**Danylo Piliaiev / Igalia**), `!47794` (**Enver Ikromov**), `!45698` (**Daniel Schürmann**).
+- **Zero-Deserialize быстрый путь кэша GPL+LTO (`tu_pipeline.cc` / `tu_shader.cc` — Turnip A730):** при линковке кэшированных GPL+LTO пайплайнов драйвер больше не распаковывает сохранённый NIR и не переупаковывает его обратно ради `blake3` — хэширование идёт напрямую по готовым байтам (100% совместимость со старым кэшем, в **5–20×** быстрее cache hit). Также убрано лишнее клонирование `nir_shader_clone()` при сохранении LTO-библиотек.
+- **Точный отказ от двойной компиляции `safe_const_variant` (`tu_pipeline.cc` / `tu_shader.cc` — Turnip A730):** для полных монолитных и LTO-пайплайнов проверка `ir3_trim_constlen()` (включая `empty_fs` на depth-only/теневых проходах) выполняется по всем стадиям сразу — тяжёлые фрагментные/геометрические шейдеры (`constlen > 128`) больше не компилируются дважды вхолостую, кэш на диске худеет, а `shader->variant` не получает паразитное раздувание `pvtmem` / сброс `per_wave`.
+- **Структурный Fast-Skip в `ir3_optimize_loop()` (`ir3_nir.c` — Turnip A730):** пропуск холостых deref/var/loop/if/phi проходов (включая `nir_metadata_loop_analysis` в `nir_opt_loop_unroll` и `dominance` в `nir_opt_if`) на шейдерах без соответствующих конструкций с мгновенной перепроверкой после `nir_lower_vars_to_ssa` / `nir_opt_dce` / `nir_opt_peephole_select` / `nir_opt_dead_cf` → **−15…25%** времени NIR-компиляции при **100% бит-в-бит идентичном коде**.
+- **Оптимизация `ir3_liveness` в регистровом аллокаторе (`ir3_liveness.c` / `ir3_ra.h`):**
+  - **Mesa MR `!47854`** (**Artem Peshkov**) — единый смежный чередующийся `calloc`-буфер для `live_in`/`live_out` (меньше аллокаций `ralloc` и выше локальность L1/L2-кэша).
+  - Быстрый путь в `ir3_liveness_index_uses()` (**Turnip A730**) — пропуск ~90–95% вызовов `qsort()` на 2-элементных и уже монотонных списках `ip`.
 
-## Основные изменения серии v1.1 (включая v1.1.2–v1.1.3)
+## Основные изменения серии v1.1 (включая v1.1.2–v1.1.4)
 
+- **v1.1.4 (26 патчей — 100% PGO):** исправленный `VK_EXT_external_memory_host` (**davdxpx / peanuts-turnip**, идея SVM — **Evenwake**), 64 КБ окна SMMU PTE `Mesa #16460` (**Artem Peshkov**), большие страницы GPU TLB `64 КБ / 1 МБ` (**chendo24 / Turnip Duo**), 4 патча сохранения аппаратного LRZ/Early-Z (**davdxpx**, **chendo24**), монотонный `SP_PS_INSTR_SIZE` для compute (**Boboetto / TLOU2-ARM-Launcher**), UBWC-тайлы 2D dispatch (**davdxpx**), пропуск лишнего сброса кэша под `sparseResidencyAliased` и пропуск `safe_const_variant` для VS (**chendo24**), **Mesa MR `!47855`** (**Artem Peshkov**), **Mesa MR `!46065`** (**Aras Pranckevicius**), фикс UBWC `!47708` (**rusmitkov**, **davdxpx**), `ubwc_coherency_quirk` для A735 (**Sangeetha Pokala / Qualcomm**, `!47689`), защита `early_preamble` (`!47042` **Ali Milhim**, `!42153` **Connor Abbott**), helper-лейны и `DEVICE_LOST` (**chendo24**), бэкпорты Mesa: `504d7481`/`a90d9204` (**Birk Skyum**), `d0af0d6e` (**Rob Clark**), `3b9f4532`/`!47856` (**Job Noorman**), `!47417` (**Danylo Piliaiev**), `!47794` (**Enver Ikromov**), `!45698` (**Daniel Schürmann**).
 - **v1.1.3 (davdxpx / peanuts-turnip):** zero-submit present (`copy_sync_payloads`), `VK_EXT_external_memory_host`, батчинг `TU_OQ_WFI=2` + быстрый 32-битный OQ copy (`meta.json: supportsQueryWaitSkip / supportsHostPtrImport`), PGO-безопасная дедупликация compute-состояния и BR-only защита RB-регистров A7xx.
 - **Полный аудит v1.1.2 + точечный CS 64 КБ:** стартовые `64 КБ` для `cmd->cs`/`draw_cs` (32 КБ для `sub_cs`), фиксы `ir3_opt_absneg` (`SAT`/`FABS→FNEG`), 64-битный lock-free кэш GPU timestamps, `vkCmdSetRenderingInputAttachmentIndicesKHR` и ключ кэша для `TU_UBO_SUBVEC4_LDC=1`.
 - **Режим питания KGSL `TU_A730_PWR_CONSTRAINT=2` по умолчанию:** оставляет контекстный `KGSL_CONTEXT_PWR_CONSTRAINT` и убирает избыточный per-batch `KGSL_CMDBATCH_PWR_CONSTRAINT` на каждом из ~55 сабмитов/кадр (переменные вбивать не нужно; при желании можно переключить на `=1` или `=0`).

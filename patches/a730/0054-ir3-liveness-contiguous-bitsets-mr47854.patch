@@ -1,0 +1,104 @@
+From: Artem Peshkov <artem.peshkov@collabora.com>
+Subject: [PATCH] ir3: allocate live-in and live-out bitsets together (Mesa MR 47854) + skip redundant qsort in ir3_liveness_index_uses
+
+Based on Mesa MR !47854 by Artem Peshkov: allocate all per-block live_in
+and live_out bitsets in a single contiguous interleaved calloc() slab to
+cut ralloc overhead and improve cache locality during RA liveness analysis.
+Also fast-path 2-element and already-monotonic IP lists in
+ir3_liveness_index_uses() to avoid unnecessary qsort() calls.
+
+diff --git a/src/freedreno/ir3/ir3_liveness.c b/src/freedreno/ir3/ir3_liveness.c
+index 0f2294d..8627f31 100644
+--- a/src/freedreno/ir3/ir3_liveness.c
++++ b/src/freedreno/ir3/ir3_liveness.c
+@@ -3,6 +3,8 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <stdlib.h>
++
+ #include "ir3_ra.h"
+ #include "ir3_shader.h"
+ #include "util/ralloc.h"
+@@ -98,6 +100,13 @@ compute_block_liveness(struct ir3_liveness *live, struct ir3_block *block,
+    return progress;
+ }
+ 
++static void
++free_bitsets(void *ptr)
++{
++   struct ir3_liveness *live = ptr;
++   free(live->bitsets);
++}
++
+ struct ir3_liveness *
+ ir3_calc_liveness_for(void *mem_ctx, struct ir3 *ir, reg_filter_cb filter_src,
+                       reg_filter_cb filter_dst)
+@@ -134,13 +143,18 @@ ir3_calc_liveness_for(void *mem_ctx, struct ir3 *ir, reg_filter_cb filter_src,
+    BITSET_WORD *tmp_live = ralloc_array(live, BITSET_WORD, bitset_words);
+    live->live_in = ralloc_array(live, BITSET_WORD *, block_count);
+    live->live_out = ralloc_array(live, BITSET_WORD *, block_count);
+-   unsigned i = 0;
+-   foreach_block (block, &ir->block_list) {
+-      block->index = i++;
+-      live->live_in[block->index] =
+-         rzalloc_array(live, BITSET_WORD, bitset_words);
+-      live->live_out[block->index] =
+-         rzalloc_array(live, BITSET_WORD, bitset_words);
++   live->bitsets = calloc(block_count, 2 * sizeof(BITSET_WORD) * bitset_words);
++   if (live->bitsets) {
++      ralloc_set_destructor(live, free_bitsets);
++      for (size_t i = 0; i < block_count; i++) {
++         live->live_in[i] = live->bitsets + 2 * i * bitset_words;
++         live->live_out[i] = live->live_in[i] + bitset_words;
++      }
++   } else {
++      for (unsigned i = 0; i < block_count; i++) {
++         live->live_in[i] = rzalloc_array(live, BITSET_WORD, bitset_words);
++         live->live_out[i] = rzalloc_array(live, BITSET_WORD, bitset_words);
++      }
+    }
+ 
+    bool progress = true;
+@@ -212,9 +226,26 @@ ir3_liveness_index_uses(struct ir3_liveness *live, struct ir3 *ir)
+    ralloc_free(fill);
+ 
+    for (unsigned i = 0; i < live->definitions_count; i++) {
+-      if (start[i + 1] - start[i] > 1)
+-         qsort(&ips[start[i]], start[i + 1] - start[i], sizeof(*ips),
+-               cmp_unsigned);
++      unsigned lo = start[i];
++      unsigned hi = start[i + 1];
++      unsigned count = hi - lo;
++      if (count == 2) {
++         if (ips[lo] > ips[lo + 1]) {
++            unsigned tmp = ips[lo];
++            ips[lo] = ips[lo + 1];
++            ips[lo + 1] = tmp;
++         }
++      } else if (count > 2) {
++         bool sorted = true;
++         for (unsigned k = lo + 1; k < hi; k++) {
++            if (ips[k] < ips[k - 1]) {
++               sorted = false;
++               break;
++            }
++         }
++         if (!sorted)
++            qsort(&ips[lo], count, sizeof(*ips), cmp_unsigned);
++      }
+    }
+ 
+    live->use_ips_start = start;
+diff --git a/src/freedreno/ir3/ir3_ra.h b/src/freedreno/ir3/ir3_ra.h
+index 4363329..e254028 100644
+--- a/src/freedreno/ir3/ir3_ra.h
++++ b/src/freedreno/ir3/ir3_ra.h
+@@ -136,6 +136,7 @@ struct ir3_liveness {
+    DECLARE_ARRAY(struct ir3_register *, definitions);
+    DECLARE_ARRAY(BITSET_WORD *, live_out);
+    DECLARE_ARRAY(BITSET_WORD *, live_in);
++   BITSET_WORD *bitsets;
+ 
+    /* Set up by ir3_liveness_index_uses(): the sorted instr->ip of every use
+     * of def name n are

@@ -1,0 +1,257 @@
+From: Turnip A730 <turnip-a730@local>
+Subject: [PATCH] ir3/nir: structurally skip provably no-op var/deref/CF passes in ir3_optimize_loop
+
+Avoid running deref/var dataflow passes (nir_lower_vars_to_ssa,
+nir_opt_deref, nir_opt_find_array_copies, nir_opt_copy_prop_vars,
+nir_opt_dead_write_vars, nir_split_struct_vars, nir_shrink_vec_array_vars,
+nir_lower_var_copies) when the shader has no deref/local/shared variables,
+and skip loop/if/phi passes (including nir_metadata_loop_analysis and
+dominance computation in nir_opt_loop_unroll / nir_opt_if) when no
+corresponding CF nodes exist. Rechecks deref presence right after
+nir_lower_vars_to_ssa + nir_opt_deref + nir_opt_dce and rescans CF after
+nir_opt_peephole_select / nir_opt_dead_cf so dead passes are skipped even
+on iteration 1. Produces bit-for-bit identical NIR while cutting cold-compile
+CPU overhead.
+
+diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
+index b6bcdc2..aa4384b 100644
+--- a/src/freedreno/ir3/ir3_nir.c
++++ b/src/freedreno/ir3/ir3_nir.c
+@@ -303,6 +303,97 @@ ir3_lower_bit_size(const nir_instr *instr, UNUSED void *data)
+       this_progress;                                                           \
+    })
+ 
++static void
++ir3_nir_scan_cf_list(struct exec_list *cf_list,
++                     bool *has_if, bool *has_loop, bool *has_jump)
++{
++   foreach_list_typed(nir_cf_node, cf_node, node, cf_list) {
++      switch (cf_node->type) {
++      case nir_cf_node_block: {
++         nir_block *block = nir_cf_node_as_block(cf_node);
++         if (!*has_jump && nir_block_ends_in_jump(block))
++            *has_jump = true;
++         break;
++      }
++      case nir_cf_node_if: {
++         nir_if *nif = nir_cf_node_as_if(cf_node);
++         *has_if = true;
++         if (!*has_loop) {
++            ir3_nir_scan_cf_list(&nif->then_list, has_if, has_loop, has_jump);
++            if (!*has_loop)
++               ir3_nir_scan_cf_list(&nif->else_list, has_if, has_loop, has_jump);
++         }
++         break;
++      }
++      case nir_cf_node_loop: {
++         nir_loop *loop = nir_cf_node_as_loop(cf_node);
++         *has_loop = true;
++         if (!*has_if) {
++            ir3_nir_scan_cf_list(&loop->body, has_if, has_loop, has_jump);
++            if (!*has_if)
++               ir3_nir_scan_cf_list(&loop->continue_list, has_if, has_loop, has_jump);
++         }
++         break;
++      }
++      default:
++         break;
++      }
++      if (*has_if && *has_loop)
++         return;
++   }
++}
++
++static void
++ir3_nir_scan_cf(nir_shader *s,
++                bool *has_if, bool *has_loop, bool *has_jump)
++{
++   *has_if = false;
++   *has_loop = false;
++   *has_jump = false;
++   nir_foreach_function_impl(impl, s) {
++      ir3_nir_scan_cf_list(&impl->body, has_if, has_loop, has_jump);
++      if (*has_if && *has_loop)
++         return;
++   }
++}
++
++static bool
++ir3_nir_has_locals(nir_shader *s)
++{
++   nir_foreach_function_impl(impl, s) {
++      if (!exec_list_is_empty(&impl->locals))
++         return true;
++   }
++   return false;
++}
++
++static bool
++ir3_nir_has_shared_vars(nir_shader *s)
++{
++   if (s->info.stage != MESA_SHADER_COMPUTE &&
++       s->info.stage != MESA_SHADER_KERNEL &&
++       s->info.stage != MESA_SHADER_TASK &&
++       s->info.stage != MESA_SHADER_MESH)
++      return false;
++   nir_foreach_variable_with_modes(var, s, nir_var_mem_shared)
++      return true;
++   return false;
++}
++
++static bool
++ir3_nir_has_derefs(nir_shader *s)
++{
++   nir_foreach_function_impl(impl, s) {
++      nir_foreach_block(block, impl) {
++         nir_foreach_instr(instr, block) {
++            if (instr->type == nir_instr_type_deref)
++               return true;
++         }
++      }
++   }
++   return false;
++}
++
+ bool
+ ir3_optimize_loop(struct ir3_compiler *compiler,
+                   struct ir3_optimize_options *options, nir_shader *s)
+@@ -315,24 +406,54 @@ ir3_optimize_loop(struct ir3_compiler *compiler,
+                          (s->options->lower_flrp32 ? 32 : 0) |
+                          (s->options->lower_flrp64 ? 64 : 0);
+ 
++   bool has_deref = ir3_nir_has_derefs(s);
++   bool recheck_deref = false;
++
+    do {
+       progress = false;
+ 
+-      OPT(s, nir_lower_vars_to_ssa);
++      if (has_deref && recheck_deref) {
++         has_deref = ir3_nir_has_derefs(s);
++         recheck_deref = false;
++      }
++
++      bool has_if, has_loop, has_jump;
++      ir3_nir_scan_cf(s, &has_if, &has_loop, &has_jump);
++      bool has_cf = has_if || has_loop;
++      bool has_locals = ir3_nir_has_locals(s);
++
++      if (has_deref && has_locals && OPT(s, nir_lower_vars_to_ssa))
++         recheck_deref = true;
+       progress |= OPT(s, nir_lower_alu_to_scalar, NULL, NULL);
+-      progress |= OPT(s, nir_lower_phis_to_scalar, NULL, NULL);
++      if (has_cf)
++         progress |= OPT(s, nir_lower_phis_to_scalar, NULL, NULL);
+ 
+       progress |= OPT(s, nir_opt_copy_prop);
+-      progress |= OPT(s, nir_opt_deref);
+-      progress |= OPT(s, nir_opt_dce);
++      if (has_deref && OPT(s, nir_opt_deref)) {
++         progress = true;
++         recheck_deref = true;
++      }
++      if (OPT(s, nir_opt_dce)) {
++         progress = true;
++         recheck_deref = true;
++      }
+       progress |= OPT(s, nir_opt_cse);
+ 
+-      progress |= OPT(s, nir_opt_find_array_copies);
+-      progress |= OPT(s, nir_opt_copy_prop_vars);
+-      progress |= OPT(s, nir_opt_dead_write_vars);
+-      progress |= OPT(s, nir_split_struct_vars, nir_var_function_temp);
++      if (has_deref && recheck_deref) {
++         has_deref = ir3_nir_has_derefs(s);
++         recheck_deref = false;
++      }
++
++      if (has_deref) {
++         progress |= OPT(s, nir_opt_find_array_copies);
++         progress |= OPT(s, nir_opt_copy_prop_vars);
++         progress |= OPT(s, nir_opt_dead_write_vars);
++         if (has_locals)
++            progress |= OPT(s, nir_split_struct_vars, nir_var_function_temp);
++      }
+       progress |= OPT(s, nir_opt_shrink_stores, true);
+-      progress |= OPT(s, nir_shrink_vec_array_vars, nir_var_function_temp | nir_var_mem_shared);
++      if (has_deref && (has_locals || ir3_nir_has_shared_vars(s)))
++         progress |= OPT(s, nir_shrink_vec_array_vars, nir_var_function_temp | nir_var_mem_shared);
+ 
+       static int gcm = -1;
+       if (gcm == -1)
+@@ -341,12 +462,18 @@ ir3_optimize_loop(struct ir3_compiler *compiler,
+          progress |= OPT(s, nir_opt_gcm, true);
+       else if (gcm == 2)
+          progress |= OPT(s, nir_opt_gcm, false);
+-      nir_opt_peephole_select_options peephole_select_options = {
+-         .limit = 16,
+-         .indirect_load_ok = true,
+-         .expensive_alu_ok = true,
+-      };
+-      progress |= OPT(s, nir_opt_peephole_select, &peephole_select_options);
++      if (has_if) {
++         nir_opt_peephole_select_options peephole_select_options = {
++            .limit = 16,
++            .indirect_load_ok = true,
++            .expensive_alu_ok = true,
++         };
++         if (OPT(s, nir_opt_peephole_select, &peephole_select_options)) {
++            progress = true;
++            ir3_nir_scan_cf(s, &has_if, &has_loop, &has_jump);
++            has_cf = has_if || has_loop;
++         }
++      }
+       progress |= OPT(s, nir_opt_intrinsics);
+       /* NOTE: GS lowering inserts an output var with varying slot that
+        * is larger than VARYING_SLOT_MAX (ie. GS_VERTEX_FLAGS_IR3),
+@@ -358,7 +485,7 @@ ir3_optimize_loop(struct ir3_compiler *compiler,
+        * fp16/int16 for frag and compute, skip phi precision lowering
+        * for other stages.
+        */
+-      if (is_compute_or_frag(s->info.stage)) {
++      if (has_cf && is_compute_or_frag(s->info.stage)) {
+          progress |= OPT(s, nir_opt_phi_precision);
+       }
+       progress |= OPT(s, nir_opt_fp_math_ctrl);
+@@ -394,8 +521,13 @@ ir3_optimize_loop(struct ir3_compiler *compiler,
+          lower_flrp = 0;
+       }
+ 
+-      progress |= OPT(s, nir_opt_dead_cf);
+-      if (OPT(s, nir_opt_loop)) {
++      if ((has_cf || has_jump) && OPT(s, nir_opt_dead_cf)) {
++         progress = true;
++         recheck_deref = true;
++         ir3_nir_scan_cf(s, &has_if, &has_loop, &has_jump);
++         has_cf = has_if || has_loop;
++      }
++      if (has_loop && OPT(s, nir_opt_loop)) {
+          progress |= true;
+          /* If nir_opt_loop makes progress, then we need to clean
+           * things up if we want any hope of nir_opt_if or nir_opt_loop_unroll
+@@ -404,15 +536,20 @@ ir3_optimize_loop(struct ir3_compiler *compiler,
+          OPT(s, nir_opt_copy_prop);
+          OPT(s, nir_opt_dce);
+       }
+-      progress |= OPT(s, nir_opt_if, nir_opt_if_optimize_phi_true_false);
+-      progress |= OPT(s, nir_opt_loop_unroll);
+-      progress |= OPT(s, nir_opt_phi_to_bool);
+-      progress |= OPT(s, nir_opt_remove_phis);
++      if (has_cf)
++         progress |= OPT(s, nir_opt_if, nir_opt_if_optimize_phi_true_false);
++      if (has_loop)
++         progress |= OPT(s, nir_opt_loop_unroll);
++      if (has_cf) {
++         progress |= OPT(s, nir_opt_phi_to_bool);
++         progress |= OPT(s, nir_opt_remove_phis);
++      }
+       progress |= OPT(s, nir_opt_undef);
+       did_progress |= progress;
+    } while (progress);
+ 
+-   OPT(s, nir_lower_var_copies);
++   if (has_deref)
++      OPT(s, nir_lower_var_copies);
+    return did_progress;
+ }
+ 

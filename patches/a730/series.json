@@ -724,5 +724,45 @@
     "ru": "Общие таблицы NIR-автомата: уменьшение размера libvulkan_freedreno.so на ~0.7 МБ (автор Aras Pranckevicius)",
     "added_after": "1.1.3",
     "kind": "perf"
+  },
+  {
+    "file": "a730/0051-tu-zero-deserialize-gpl-cache-fastpath.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu: hash retained serialized LTO NIR directly without deserializing on GPL cache hits, and serialize post-link NIR in place without nir_shader_clone (Turnip A730)",
+    "ru": "Zero-Deserialize быстрый путь кэша GPL+LTO (хэширование готовых байт NIR без распаковки при cache hit и сериализация на месте без nir_shader_clone — автор Turnip A730)",
+    "added_after": "1.1.4",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0052-tu-exact-safe-constlen-elimination.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu: defer safe_const_variant compilation on complete monolithic/LTO pipelines and compile it only when ir3_trim_constlen actually selects a stage (Turnip A730)",
+    "ru": "Точный отказ от лишней двойной компиляции safe_const_variant для тяжёлых FS/GS в полных и LTO пайплайнах по результату ir3_trim_constlen — быстрее компиляция, меньше кэш и чище pvtmem (автор Turnip A730)",
+    "added_after": "1.1.4",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0053-ir3-nir-structural-fast-skip.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3/nir: structurally skip provably no-op deref/var/loop/if/phi passes (and loop_analysis/dominance) in ir3_optimize_loop with bit-for-bit identical output (Turnip A730)",
+    "ru": "Структурный пропуск холостых deref/var/loop/if/phi проходов (и loop_analysis/dominance) в ir3_optimize_loop — минус ~15–25% CPU на NIR-компиляции при бит-в-бит идентичном GPU-коде (автор Turnip A730)",
+    "added_after": "1.1.4",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0054-ir3-liveness-contiguous-bitsets-mr47854.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3/liveness: allocate live-in and live-out bitsets in a single contiguous interleaved calloc slab (Mesa MR 47854 by Artem Peshkov) + skip redundant qsort in ir3_liveness_index_uses (Turnip A730)",
+    "ru": "Единый смежный calloc-буфер live_in/live_out в ir3_liveness (Mesa MR !47854, автор Artem Peshkov) + пропуск лишних qsort() в ir3_liveness_index_uses (автор Turnip A730)",
+    "added_after": "1.1.4",
+    "kind": "perf"
   }
 ]

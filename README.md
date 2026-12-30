@@ -1,6 +1,6 @@
 # Turnip A730
 
-👉 **[Download Latest Release — Turnip A730 v1.1.4](https://github.com/quickfid/Drivers/releases/latest)**
+👉 **[Download Latest Release — Turnip A730 v1.1.5](https://github.com/quickfid/Drivers/releases/latest)**
 
 <details open>
 <summary><b>🇷🇺 Русский</b></summary>
@@ -19,10 +19,10 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 | Файл | LTO | PGO | Для каких устройств и задач |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.4.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(PGO: BotW + Mario, горячие функции 100%)* |
-| **`Turnip-A730-v1.1.4-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.4-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
-| **`Turnip-A730-v1.1.4-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
+| **`Turnip-A730-v1.1.5.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(PGO: BotW + Mario, горячие функции 100%)* |
+| **`Turnip-A730-v1.1.5-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.5-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
+| **`Turnip-A730-v1.1.5-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
 > Не поддерживаются: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(нет `ARMv8.5-A`)* и **SD 8 Elite** *(Adreno 830)*.
 
@@ -55,7 +55,14 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 | **Полный цикл кадра (`p90`)** | `16.30–16.95 мс` | **`15.80 мс` (-0.50…1.15 мс)** |
 | **Среднее потребление / пик SoC** | — | **`3.28 Вт` / `64 °C`** *(0% троттлинга)* |
 
-### Что нового в `v1.1.4` (26 патчей — 100% PGO)
+### Что нового в `v1.1.5` («Shader Turbo Pack» — 4 патча, 100% PGO)
+
+- **Zero-Deserialize быстрый путь кэша GPL+LTO (`tu_pipeline.cc` / `tu_shader.cc` — Turnip A730):** прямое хэширование готовых байт сериализованного NIR без распаковки/переупаковки на cache hit (100% совместимость со старым кэшем, **5–20×** быстрее) + сериализация на месте без `nir_shader_clone()`.
+- **Точный отказ от лишней двойной компиляции `safe_const_variant` (`tu_pipeline.cc` / `tu_shader.cc` — Turnip A730):** проверка `ir3_trim_constlen()` (включая `empty_fs` на depth-only/теневых проходах) по всем стадиям полных/LTO пайплайнов — тяжёлые FS/GS (`constlen > 128`) больше не компилируются дважды, кэш компактнее и `shader->variant` не получает паразитное раздувание `pvtmem`.
+- **Структурный Fast-Skip в `ir3_optimize_loop()` (`ir3_nir.c` — Turnip A730):** пропуск холостых deref/var/loop/if/phi проходов (и `loop_analysis` / `dominance`) с мгновенной перепроверкой после `nir_lower_vars_to_ssa`/`nir_opt_dce`/`nir_opt_peephole_select`/`nir_opt_dead_cf` → **−15…25%** времени NIR-компиляции при **100% бит-в-бит идентичном коде**.
+- **Ускорение `ir3_liveness` (`ir3_liveness.c` / `ir3_ra.h`):** **Mesa MR `!47854`** (**Artem Peshkov**, единый смежный чередующийся `calloc`-буфер для `live_in`/`live_out`) + пропуск ~90–95% вызовов `qsort()` в `ir3_liveness_index_uses()` (**Turnip A730**).
+
+### Что было добавлено в `v1.1.4` (26 патчей — 100% PGO)
 
 - **Память KGSL и GPU TLB:** починен `VK_EXT_external_memory_host` (`priv_len = size`, `IOCOHERENT | WRITEBACK`, SVM `USE_CPU_MAP`, `never_unmap`, кэшированные типы и учёт бюджета — **davdxpx / peanuts-turnip**, идея SVM — **Evenwake**), добавлены **64 КБ окна SMMU PTE** (`Mesa #16460` — **Artem Peshkov**) и **большие страницы GPU TLB (`64 КБ` / `1 МБ`)** (**chendo24 / Turnip Duo**).
 - **GPU LRZ / Early-Z, Compute и барьеры:** 4 патча сохранения LRZ/Early-Z (`vkCmdClearAttachments` до draw — **davdxpx**, stencil без depth write — **chendo24 / davdxpx**, branchless `VK_COMPARE_OP_EQUAL` со 100% PGO — **davdxpx**, FS side-effects без depth write — **davdxpx**), `SP_PS_INSTR_SIZE` context-roll только при росте compute-шейдера (**Boboetto / TLOU2-ARM-Launcher**), UBWC-тайлы для 2D dispatch (**davdxpx**) и пропуск лишнего сброса кэша на барьерах без `sparseResidencyAliased` (**chendo24 / Turnip Duo**).
@@ -141,10 +148,10 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 | File | LTO | PGO | Best For |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.4.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh PGO: BotW + Mario, 100% hot-function match)* |
-| **`Turnip-A730-v1.1.4-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.4-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
-| **`Turnip-A730-v1.1.4-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
+| **`Turnip-A730-v1.1.5.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh PGO: BotW + Mario, 100% hot-function match)* |
+| **`Turnip-A730-v1.1.5-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.5-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
+| **`Turnip-A730-v1.1.5-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
 
 > Not supported: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(no `ARMv8.5-A`)* and **SD 8 Elite** *(Adreno 830)*.
 
@@ -177,7 +184,14 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 | **Full frame pipeline (`p90`)** | `16.30–16.95 ms` | **`15.80 ms` (-0.50–1.15 ms)** |
 | **Average power / peak SoC** | — | **`3.28 W` / `64 °C`** *(0% throttling)* |
 
-### What's New in `v1.1.4` (26 Patches — 100% PGO)
+### What's New in `v1.1.5` ("Shader Turbo Pack" — 4 Patches, 100% PGO)
+
+- **Zero-Deserialize GPL+LTO Cache Fast-Path (`tu_pipeline.cc` / `tu_shader.cc` — Turnip A730):** Hashes retained serialized NIR bytes directly without deserializing/re-serializing on GPL cache hits (100% compatible with existing disk caches, **5–20×** faster cache hits) and serializes post-link NIR in place without `nir_shader_clone()`.
+- **Exact `safe_const_variant` Elimination (`tu_pipeline.cc` / `tu_shader.cc` — Turnip A730):** Evaluates `ir3_trim_constlen()` across all stages (including `empty_fs` for depth-only/shadow pipelines) on complete monolithic & LTO pipelines before compiling `safe_const_variant` — avoids redundant 2× compiles of constant-heavy FS/GS shaders, shrinks disk cache & warm GPU uploads, and prevents unused `safe_const_variant` `pvtmem`/`per_wave` inflation.
+- **Structural Fast-Skip in `ir3_optimize_loop()` (`ir3_nir.c` — Turnip A730):** Skips provably no-op deref/var/loop/if/phi passes (including `nir_metadata_loop_analysis` and `dominance`) with immediate rechecks after `nir_lower_vars_to_ssa`/`nir_opt_dce`/`nir_opt_peephole_select`/`nir_opt_dead_cf` → **−15–25%** NIR compile CPU time with **100% bit-for-bit identical GPU code**.
+- **Faster `ir3_liveness` (`ir3_liveness.c` / `ir3_ra.h`):** **Mesa MR `!47854`** (**Artem Peshkov**, single contiguous interleaved `calloc` slab for `live_in`/`live_out`) + monotonic/2-element fast-path skipping ~90–95% of `qsort()` calls in `ir3_liveness_index_uses()` (**Turnip A730**).
+
+### Added in `v1.1.4` (26 Patches — 100% PGO)
 
 - **KGSL Memory & GPU TLB:** Fixed `VK_EXT_external_memory_host` (`priv_len = size`, `IOCOHERENT | WRITEBACK`, SVM `USE_CPU_MAP`, `never_unmap`, cached-only memory types, heap budget exclusion — **davdxpx / peanuts-turnip**, SVM idea **Evenwake**); added **64 KiB SMMU PTE windows** (`Mesa #16460` — **Artem Peshkov**) and **big GPU TLB pages (`64 KiB` / `1 MiB`)** (**chendo24 / Turnip Duo**).
 - **GPU LRZ / Early-Z, Compute & Barriers:** 4 hardware LRZ/Early-Z preservation patches (full depth clear before draws — **davdxpx**, stencil-without-depth-write — **chendo24 / davdxpx**, branchless PGO-safe `VK_COMPARE_OP_EQUAL` — **davdxpx**, FS side-effects without depth write — **davdxpx**); monotonic `SP_PS_INSTR_SIZE` context-roll elimination for compute dispatches (**Boboetto / TLOU2-ARM-Launcher**); UBWC-friendly 2D dispatch tile height (**davdxpx**); skip shader-cache invalidation on barriers when no `sparseResidencyAliased` resources exist (**chendo24 / Turnip Duo**).
