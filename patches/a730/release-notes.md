@@ -4,12 +4,12 @@
 
 | Файл | LTO | PGO | Для чего |
 |---|:---:|:---:|---|
-| `@LTO_ZIP@` | Да | Да | **Основной** для SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2 (свежий PGO: BotW + Mario Odyssey, 100% совпадение всех горячих функций) |
+| `@LTO_ZIP@` | Да | Да | **Основной** для SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2 (свежий PGO v1.1.9: BotW 30 FPS + Mario Odyssey 60 FPS, 0 устаревших функций) |
 | `@NOPGO_ZIP@` | Да | Нет | **Универсальный** для любых игр и совместимых SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3 (Adreno 740 / 750 / 735) |
 | `@NOLTO_ZIP@` | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
 | `@NOLTO_NOPGO_ZIP@` | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
-## Что нового в v@VERSION@ («Adaptive Governor v2, Anti-Microstutter Autotune & Fast Dynamic GMEM» — 100% PGO)
+## Что нового в v@VERSION@ («Adaptive Governor v2, Anti-Microstutter Autotune & Fresh 0-Mismatch PGO»)
 
 - **Adaptive KGSL Governor v2 (`TU_A730_PWR_CONSTRAINT=auto`, `tu_knl_kgsl.cc` — Turnip A730):**
   - **Реальные `ns`-таймеры вместо счётчика кадров:** `4.0 с` окно тишины после старта и загрузок (`dt > 150 мс`), `450 мс` спокойного спуска и `3.0 с → 5.0 с` анти-троттлинг backoff работают одинаково точно на **20 / 30 / 40 / 60 / 90 / 120 FPS**.
