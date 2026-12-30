@@ -1,0 +1,73 @@
+Subject: tu/kgsl: start every BO at a 64 KiB window on a7xx and a8xx
+SPDX-License-Identifier: MIT
+
+The GPU MMU reads page table entries in windows of 16. When only some of them are
+valid, a page can read as zeros. Costs addresses, no memory.
+
+From Mesa issue 16460, extended to a7xx.
+Author: Artem Peshkov
+
+---
+diff --git a/src/freedreno/vulkan/tu_knl_kgsl.cc b/src/freedreno/vulkan/tu_knl_kgsl.cc
+index ef73ffc..8e39cf3 100644
+--- a/src/freedreno/vulkan/tu_knl_kgsl.cc
++++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
+@@ -292,8 +292,20 @@ kgsl_sparse_vma_map(struct tu_device *dev,
+ }
+ 
+ static uint32_t
+-kgsl_align_flag(uint64_t align)
+-{
++kgsl_align_flag(struct tu_device *dev, uint64_t align, uint64_t client_iova)
++{
++   /* The SMMU prefetches PTEs in windows of 16. If only some of them are valid,
++    * wrong attributes can be cached for the valid ones, and the 8th page of the
++    * window then reads as zeros like unbound sparse memory. Seen on A840, and
++    * on A730, A740 and A750 with the same cause. Start every BO at a window.
++    * This costs addresses, no memory.
++    *
++    * An address chosen by the application stays: kgsl rejects it when it does
++    * not match the alignment.
++    */
++   if (dev->physical_device->info->chip >= A7XX && !client_iova)
++      align = MAX2(align, 1 << 16);
++
+    if (align > os_page_size) {
+       /* kgsl treats the alignment as a hint and will round it down, but
+        * at least with current behavior, a 64K alignment and 1 MB alignment
+@@ -360,7 +372,7 @@ kgsl_bo_init(struct tu_device *dev,
+    if (flags & TU_BO_ALLOC_REPLAYABLE)
+       kgsl_flags |= KGSL_MEMFLAGS_USE_CPU_MAP;
+ 
+-   kgsl_flags |= kgsl_align_flag(align);
++   kgsl_flags |= kgsl_align_flag(dev, align, client_iova);
+ 
+    /* Forcing everything in the first 4GB is overkill, but we don't have many
+     * other options here since we don't control iova addresses and kgsl
+@@ -477,7 +489,7 @@ kgsl_bo_init_dmabuf(struct tu_device *dev,
+    };
+    int ret;
+ 
+-   req.flags |= kgsl_align_flag(align);
++   req.flags |= kgsl_align_flag(dev, align, 0);
+ 
+    ret = safe_ioctl(dev->physical_device->local_fd,
+                     IOCTL_KGSL_GPUOBJ_IMPORT, &req);
+@@ -561,7 +573,7 @@ kgsl_bo_init_userptr(struct tu_device *dev,
+        * IOCOHERENT unless the cache mode says so too, and the GPU would then
+        * read stale data past the CPU caches.
+        */
+-      .flags = kgsl_align_flag(align) | KGSL_MEMFLAGS_IOCOHERENT |
++      .flags = kgsl_align_flag(dev, align, 0) | KGSL_MEMFLAGS_IOCOHERENT |
+                (KGSL_CACHEMODE_WRITEBACK << KGSL_CACHEMODE_SHIFT),
+       .type = KGSL_USER_MEM_TYPE_ADDR,
+    };
+@@ -711,7 +723,7 @@ kgsl_sparse_vma_init(struct tu_device *dev,
+    if (!(flags & TU_SPARSE_VMA_MAP_ZERO))
+       req.flags |= KGSL_MEMFLAGS_VBO_NO_MAP_ZERO;
+ 
+-   req.flags |= kgsl_align_flag(align);
++   req.flags |= kgsl_align_flag(dev, align, client_iova);
+ 
+    int ret;
+ 

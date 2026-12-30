@@ -1,0 +1,39 @@
+Subject: ir3/legalize: keep helper lanes for shuffles and dynamic lane reads
+SPDX-License-Identifier: MIT
+
+shfl and movs in a fragment shader read lanes that had already ended, or the
+fourth lane of a quad that was never started.
+
+From chendo24/turnip-adreno722-duo (MIT).
+Author: chendo24
+
+---
+diff --git a/src/freedreno/ir3/ir3_legalize.c b/src/freedreno/ir3/ir3_legalize.c
+index 4adb93f..ae8df52 100644
+--- a/src/freedreno/ir3/ir3_legalize.c
++++ b/src/freedreno/ir3/ir3_legalize.c
+@@ -973,6 +973,15 @@ apply_fine_deriv_macro(struct ir3_legalize_ctx *ctx, struct ir3_block *block)
+          op_p->flags = IR3_INSTR_P;
+ 
+          ctx->so->need_full_quad = true;
++      } else if (ctx->so->type == MESA_SHADER_FRAGMENT &&
++                 ctx->so->need_pixlod &&
++                 (n->opc == OPC_SHFL || n->opc == OPC_MOVS)) {
++         /* When helpers are already enabled via PIXLODENABLE (3-of-4 quad
++          * lanes), subgroup shuffles/lane-reads can read lane 3 (bottom-right
++          * helper). Upgrade to full 4-of-4 quads (LODPIXMASK) so lane 3 is
++          * spawned and initialized.
++          */
++         ctx->so->need_full_quad = true;
+       }
+    }
+ 
+@@ -1707,6 +1716,8 @@ instr_mark_helpers(struct ir3_compiler *compiler,
+    case OPC_QUAD_SHUFFLE_DIAG:
+    case OPC_BALL:
+    case OPC_BANY:
++   case OPC_SHFL:
++   case OPC_MOVS:
+       /* Subgroup operations don't require helper invocations to be present, but
+        * will use helper invocations if they are present.
+        */

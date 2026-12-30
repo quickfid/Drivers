@@ -1,0 +1,141 @@
+Subject: tu: roll the compute instruction size only when it grows
+SPDX-License-Identifier: GPL-2.0-or-later
+
+Saves a register context roll and an event for most dispatches.
+
+From Boboetto/TLOU2-ARM-Launcher.
+Author: Boboetto
+
+---
+diff --git a/src/freedreno/vulkan/tu_clear_blit.cc b/src/freedreno/vulkan/tu_clear_blit.cc
+index b97471f..0931067 100644
+--- a/src/freedreno/vulkan/tu_clear_blit.cc
++++ b/src/freedreno/vulkan/tu_clear_blit.cc
+@@ -1182,6 +1182,8 @@ r3d_common(struct tu_cmd_buffer *cmd, struct tu_cs *cs, enum r3d_type type,
+    struct ir3_shader_variant *vs = cmd->device->global_shader_variants[vs_id];
+    uint64_t vs_iova = cmd->device->global_shader_va[vs_id];
+ 
++   tu_end_cs_instrlen_workaround<CHIP>(cmd, cs);
++
+    enum global_shader fs_id = GLOBAL_SH_FS_BLIT;
+ 
+    if (z_scale) {
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 58e6812..44170f4 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -6729,6 +6729,9 @@ tu_CmdExecuteCommands(VkCommandBuffer commandBuffer,
+ 
+    assert(commandBufferCount > 0);
+ 
++   if (!cmd->state.pass)
++      TU_CALLX(cmd->device, tu_end_cs_instrlen_workaround)(cmd, &cmd->cs);
++
+    /* Emit any pending flushes. */
+    if (cmd->state.pass) {
+       tu_clean_all_pending(&cmd->state.renderpass_cache);
+@@ -7444,6 +7447,8 @@ tu_CmdBeginRenderPass2(VkCommandBuffer commandBuffer,
+ {
+    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
+ 
++   tu_end_cs_instrlen_workaround<CHIP>(cmd, &cmd->cs);
++
+    if (TU_DEBUG(DYNAMIC)) {
+       vk_common_CmdBeginRenderPass2(commandBuffer, pRenderPassBegin,
+                                     pSubpassBeginInfo);
+@@ -7585,6 +7590,8 @@ tu_CmdBeginRendering(VkCommandBuffer commandBuffer,
+ {
+    VK_FROM_HANDLE(tu_cmd_buffer, cmd, commandBuffer);
+ 
++   tu_end_cs_instrlen_workaround<CHIP>(cmd, &cmd->cs);
++
+    tu_setup_dynamic_render_pass(cmd, pRenderingInfo);
+    tu_setup_dynamic_framebuffer(cmd, pRenderingInfo);
+ 
+@@ -10300,6 +10307,23 @@ tu_sw_multiview_draw(VkCommandBuffer commandBuffer, Args... args)
+    cmd->state.sw_multiview = false;
+ }
+ 
++/* For the instrlen workaround in tu_dispatch(), because it's using the "wrong"
++ * context for SP_PS_INSTR_SIZE we should emit another dummy event write to
++ * avoid a potential race between the next write of the register and the
++ * CP_EXEC_CS that were emitted with it. We don't need to reset the register
++ * because it will be re-emitted anyway when the next renderpass starts.
++ */
++template <chip CHIP>
++void
++tu_end_cs_instrlen_workaround(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
++{
++   if (cmd->state.cs_ps_instrlen) {
++      cmd->state.cs_ps_instrlen = 0;
++      tu_emit_event_write<CHIP>(cmd, cs, FD_LABEL);
++   }
++}
++TU_GENX(tu_end_cs_instrlen_workaround);
++
+ template <chip CHIP>
+ static void
+ tu_install_sw_multiview_draws(struct vk_device_dispatch_table *dispatch_table)
+@@ -10615,9 +10639,16 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+     *
+     * See https://gitlab.freedesktop.org/mesa/mesa/-/issues/5892
+     */
+-   if (emit_instrlen_workaround) {
++   /* Rolling the context makes the dispatch wait for most of the work before
++    * it, which triples the cost of a sequence of small dispatches. The value
++    * is only a bound for the prefetch, so while nothing else writes it, a
++    * value that is large enough needn't be emitted again.
++    */
++   if (emit_instrlen_workaround &&
++       cmd->state.cs_ps_instrlen < shader->variant->instrlen) {
+       tu_cs_emit_regs(cs, A6XX_SP_PS_INSTR_SIZE(shader->variant->instrlen));
+       tu_emit_event_write<CHIP>(cmd, cs, FD_LABEL);
++      cmd->state.cs_ps_instrlen = shader->variant->instrlen;
+    }
+ 
+    cmd->device->autotune->emit_reset_rp_hash_draw_state(cmd, cs);
+@@ -10840,16 +10871,6 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+       trace_end_compute(&cmd->trace, cs);
+    }
+ 
+-   /* For the workaround above, because it's using the "wrong" context for
+-    * SP_PS_INSTR_SIZE we should emit another dummy event write to avoid a
+-    * potential race between writing the register and the CP_EXEC_CS we just
+-    * did. We don't need to reset the register because it will be re-emitted
+-    * anyway when the next renderpass starts.
+-    */
+-   if (emit_instrlen_workaround) {
+-      tu_emit_event_write<CHIP>(cmd, cs, FD_LABEL);
+-   }
+-
+    cmd->state.total_dispatches++;
+ }
+ 
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index 8457b41..4d4a597 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -702,6 +702,11 @@ struct tu_cmd_state
+    uint32_t total_renderpasses;
+    uint32_t total_dispatches;
+ 
++   /* What SP_PS_INSTR_SIZE holds in both register contexts, for the CS
++    * instrlen workaround in tu_dispatch(); 0 when it isn't known.
++    */
++   uint32_t cs_ps_instrlen;
++
+    unsigned tile_render_pass_count;
+    bool renderpass_cb_disabled;
+ };
+@@ -921,6 +926,11 @@ tu_emit_raw_event_write(struct tu_cmd_buffer *cmd,
+                         enum vgt_event_type event,
+                         bool needs_seqno);
+ 
++/* To be called before SP_PS_INSTR_SIZE may be written for a FS. */
++template <chip CHIP>
++void
++tu_end_cs_instrlen_workaround(struct tu_cmd_buffer *cmd, struct tu_cs *cs);
++
+ template <chip CHIP>
+ void
+ tu_emit_event_write(struct tu_cmd_buffer *cmd,

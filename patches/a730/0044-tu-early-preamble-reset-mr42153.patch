@@ -1,0 +1,65 @@
+Subject: tu: reset early preambles at the start of every render pass
+SPDX-License-Identifier: MIT
+
+An early preamble left on by the last pass could run with descriptors that are gone.
+
+Backport from Mesa (open merge request !42153, as carried by chendo24).
+Author: Connor Abbott
+
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 44170f4..8c8b988 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -2342,6 +2342,25 @@ tu_disable_draw_states(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+    cmd->state.dirty |= TU_CMD_DIRTY_DRAW_STATE;
+ }
+ 
++/* Called where the draws of a render pass are about to start. An early
++ * preamble that is still enabled from an earlier pass could run once more, with
++ * descriptors that are gone by now. The program state of the first draw writes
++ * these registers again. Not inlined, so the callers keep their profile.
++ */
++static void ATTRIBUTE_NOINLINE
++tu_reset_early_preamble(const struct tu_physical_device *phys_dev,
++                        struct tu_cs *cs)
++{
++   if (!phys_dev->info->props.has_early_preamble)
++      return;
++
++   tu_cs_emit_regs(cs, A6XX_SP_VS_CNTL_0());
++   tu_cs_emit_regs(cs, A6XX_SP_HS_CNTL_0());
++   tu_cs_emit_regs(cs, A6XX_SP_DS_CNTL_0());
++   tu_cs_emit_regs(cs, A6XX_SP_GS_CNTL_0());
++   tu_cs_emit_regs(cs, A6XX_SP_PS_CNTL_0());
++}
++
+ template <chip CHIP>
+ static void
+ tu6_init_static_regs(struct tu_device *dev, struct tu_cs *cs)
+@@ -2874,6 +2893,7 @@ tu6_emit_binning_pass(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+    const struct tu_tiling_config *tiling = cmd->state.tiling;
+ 
+    cmd->device->autotune->begin_binning(cs, rp_ctx);
++   tu_reset_early_preamble(phys_dev, cs);
+ 
+    /* If this command buffer may be executed multiple times, then
+     * viewports/scissor states may have been changed by previous executions
+@@ -3542,6 +3562,8 @@ tu6_sysmem_render_begin(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+       }
+    }
+ 
++   tu_reset_early_preamble(cmd->device->physical_device, cs);
++
+    assert(fb->width > 0 && fb->height > 0);
+    tu6_emit_window_scissor<CHIP>(cs, 0, 0, fb->width - 1, fb->height - 1);
+    tu6_emit_window_offset<CHIP>(cs, 0, 0);
+@@ -3973,6 +3995,8 @@ tu6_tile_render_begin(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+       tu7_set_thread_br_patchpoint(cmd, cs, false);
+    }
+ 
++   tu_reset_early_preamble(phys_dev, cs);
++
+    tu_lrz_before_tiles<CHIP>(cmd, cs, use_cb);
+ 
+    if (use_cb)

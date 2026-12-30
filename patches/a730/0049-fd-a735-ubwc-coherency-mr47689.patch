@@ -1,0 +1,23 @@
+Subject: freedreno: enable ubwc_coherency_quirk for A735 and X1-45
+SPDX-License-Identifier: MIT
+
+Compressed images written by a shader could be read stale.
+
+Backport from Mesa (open merge request !47689, commits 86270cf7b4c).
+Author: Sangeetha Pokala <psangeet@qti.qualcomm.com>
+
+---
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index 5a1b21b..d3abff1 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -1215,7 +1215,8 @@ add_gpus([
+         GPUId(chip_id=0xffff43030E01, name="Adreno (TM) 735"),
+     ], A6xxGPUInfo(
+         CHIP.A7XX,
+-        [a7xx_base, a7xx_gen2, GPUProps(enable_tp_ubwc_flag_hint = True)],
++        [a7xx_base, a7xx_gen2, GPUProps(enable_tp_ubwc_flag_hint = True,
++                                        ubwc_coherency_quirk = True)],
+         gmem_size = 1024 * 1024 + 512 * 1024,
+         num_ccu = 3,
+         tile_align_w = 96,

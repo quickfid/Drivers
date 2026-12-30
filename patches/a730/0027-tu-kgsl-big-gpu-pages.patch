@@ -1,0 +1,32 @@
+Subject: tu/kgsl: align big BOs so the GPU can use big pages
+SPDX-License-Identifier: MIT
+
+The kernel backs big buffers with 64 KiB and 1 MiB chunks, but the GPU can map
+them as big pages only at an aligned address.
+
+From chendo24/turnip-adreno722-duo (MIT).
+Author: chendo24
+
+---
+diff --git a/src/freedreno/vulkan/tu_knl_kgsl.cc b/src/freedreno/vulkan/tu_knl_kgsl.cc
+index 8e39cf3..be6b990 100644
+--- a/src/freedreno/vulkan/tu_knl_kgsl.cc
++++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
+@@ -372,6 +372,17 @@ kgsl_bo_init(struct tu_device *dev,
+    if (flags & TU_BO_ALLOC_REPLAYABLE)
+       kgsl_flags |= KGSL_MEMFLAGS_USE_CPU_MAP;
+ 
++   /* The kernel backs big BOs with 64 KiB and 1 MiB chunks. The GPU can only map
++    * those as big pages when the address is aligned as well. BOs in the small
++    * 32-bit window keep their alignment.
++    */
++   if (!client_iova && !(flags & TU_BO_ALLOC_NO_32B_ROLLOVER)) {
++      if (size >= (1 << 20))
++         align = MAX2(align, 1 << 20);
++      else if (size >= (1 << 16))
++         align = MAX2(align, 1 << 16);
++   }
++
+    kgsl_flags |= kgsl_align_flag(dev, align, client_iova);
+ 
+    /* Forcing everything in the first 4GB is overkill, but we don't have many

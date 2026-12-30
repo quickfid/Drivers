@@ -1,0 +1,23 @@
+Subject: ir3: use the UBWC friendly workgroup tile height for 2D dispatches
+SPDX-License-Identifier: GPL-3.0-only
+
+With one workgroup along z there is no order to choose, but z column order also
+picks tile heights that split UBWC macrotiles.
+
+---
+diff --git a/src/freedreno/ir3/ir3_shader.h b/src/freedreno/ir3/ir3_shader.h
+index 8475793..63ce859 100644
+--- a/src/freedreno/ir3/ir3_shader.h
++++ b/src/freedreno/ir3/ir3_shader.h
+@@ -1541,6 +1541,11 @@ static inline bool
+ ir3_cs_z_column_order(const struct ir3_shader_variant *v,
+                       const uint16_t *local_size, const uint32_t *num_groups)
+ {
++   /* With one workgroup along z there is no order to choose, but the tile
++    * height that fits UBWC macrotiles only goes with z column order off.
++    */
++   if (num_groups && num_groups[2] <= 1)
++      return false;
+    if (!v->cs.writes_3d_image)
+       return true;
+    if (local_size[2] > 1)

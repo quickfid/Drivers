@@ -1,0 +1,21 @@
+Subject: tu/lrz: keep LRZ after a draw with side effects that writes no depth
+SPDX-License-Identifier: GPL-3.0-only
+
+It cannot make LRZ stale. Turn LRZ off for this draw only.
+
+---
+diff --git a/src/freedreno/vulkan/tu_lrz.cc b/src/freedreno/vulkan/tu_lrz.cc
+index 4b707c9..d02765d 100644
+--- a/src/freedreno/vulkan/tu_lrz.cc
++++ b/src/freedreno/vulkan/tu_lrz.cc
+@@ -1462,7 +1462,9 @@ tu6_calculate_lrz_state(struct tu_cmd_buffer *cmd,
+    }
+ 
+    if (disable_lrz_due_to_fs) {
+-      if (cmd->state.lrz.prev_direction != TU_LRZ_UNKNOWN || !cmd->state.lrz.gpu_dir_tracking) {
++      /* Without a depth write the draw cannot make LRZ stale. */
++      if (cmd->state.lrz.prev_direction != TU_LRZ_UNKNOWN || !cmd->state.lrz.gpu_dir_tracking ||
++          !z_write_enable) {
+          perf_debug(cmd->device, "Skipping LRZ due to FS");
+          temporary_disable_lrz = true;
+       } else {

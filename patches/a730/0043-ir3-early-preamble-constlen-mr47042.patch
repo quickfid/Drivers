@@ -1,0 +1,30 @@
+Subject: ir3: no early preamble for vertex stages with more than 256 constants
+SPDX-License-Identifier: MIT
+
+Constants above c255 could overwrite lower ones of the next program.
+
+Backport from Mesa (open merge request !47042, as carried by chendo24).
+Author: Ali Milhim
+
+---
+diff --git a/src/freedreno/ir3/ir3_legalize.c b/src/freedreno/ir3/ir3_legalize.c
+index ae8df52..05475f9 100644
+--- a/src/freedreno/ir3/ir3_legalize.c
++++ b/src/freedreno/ir3/ir3_legalize.c
+@@ -2658,6 +2658,16 @@ ir3_legalize(struct ir3 *ir, struct ir3_shader_variant *so, int *max_bary,
+        IR3_QUIRK(ir->compiler, QCTDD07073560_no_ep_branch))
+       so->early_preamble = false;
+ 
++   /* On a7xx, if a VS (or tess/GS) with constlen > 256 uses early preamble
++    * and the next draw uses a different program, consts written above c255
++    * can corrupt the lower ones, seen on skinning shaders (Mesa #12957).
++    * Disabling early preamble is cheaper than a CP_WAIT_FOR_ME after each
++    * such draw.
++    */
++   if (so->early_preamble && so->type <= MESA_SHADER_GEOMETRY &&
++       ir3_constlen(so) > 256)
++      so->early_preamble = false;
++
+    if (relative_in_preamble && so->early_preamble &&
+        IR3_QUIRK(ctx->compiler, QCTDD10789828_no_a0_ep))
+       so->early_preamble = false;

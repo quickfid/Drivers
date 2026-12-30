@@ -1,0 +1,33 @@
+Subject: ir3/analyze_ubo_ranges: fix range end overflow
+SPDX-License-Identifier: MIT
+
+A large out-of-bounds constant offset made the end of a UBO range smaller
+than its start.
+
+Backport from Mesa (merged, 3b9f45327).
+Author: Job Noorman <jnoorman@igalia.com>
+
+---
+diff --git a/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c b/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c
+index 4e33667..63fd548 100644
+--- a/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c
++++ b/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c
+@@ -31,8 +31,17 @@ get_ubo_load_range(nir_shader *nir, nir_intrinsic_instr *instr,
+    if (size == ~0)
+       return false;
+ 
++   /* It is implicitly assumed in multiple places that `start <= end` so make
++    * sure the calculation of `end` doesn't overflow. This usually cannot happen
++    * since the maximum UBO size is much smaller than that but can be triggered
++    * with large out-of-bounds constant offsets.
++    */
++   uint64_t end = align64((uint64_t)offset + (uint64_t)size, alignment * 16);
++   if (end > UINT32_MAX)
++      return false;
++
+    r->start = ROUND_DOWN_TO(offset, alignment * 16);
+-   r->end = align(offset + size, alignment * 16);
++   r->end = (uint32_t)end;
+ 
+    return true;
+ }

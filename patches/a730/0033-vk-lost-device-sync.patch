@@ -1,0 +1,81 @@
+Subject: vulkan: do not touch the sync objects of a lost device
+SPDX-License-Identifier: MIT
+
+Signals and flushes after a GPU hang could crash. Waiters are woken and get
+VK_ERROR_DEVICE_LOST.
+
+From chendo24/turnip-adreno722-duo (MIT).
+Author: chendo24
+
+---
+diff --git a/src/vulkan/runtime/vk_queue.c b/src/vulkan/runtime/vk_queue.c
+index c2b8fc1..d8079926 100644
+--- a/src/vulkan/runtime/vk_queue.c
++++ b/src/vulkan/runtime/vk_queue.c
+@@ -710,7 +710,17 @@ vk_queue_flush(struct vk_queue *queue, uint32_t *submit_count_out)
+    mtx_lock(&queue->submit.mutex);
+ 
+    uint32_t submit_count = 0;
++   if (unlikely(vk_device_is_lost(queue->base.device))) {
++      result = VK_ERROR_DEVICE_LOST;
++      goto done;
++   }
++
+    while (!list_is_empty(&queue->submit.submits)) {
++      if (unlikely(vk_device_is_lost(queue->base.device))) {
++         result = VK_ERROR_DEVICE_LOST;
++         goto done;
++      }
++
+       struct vk_queue_submit *submit =
+          list_first_entry(&queue->submit.submits,
+                           struct vk_queue_submit, link);
+diff --git a/src/vulkan/runtime/vk_semaphore.c b/src/vulkan/runtime/vk_semaphore.c
+index b1c5baa..7a21e79 100644
+--- a/src/vulkan/runtime/vk_semaphore.c
++++ b/src/vulkan/runtime/vk_semaphore.c
+@@ -382,6 +382,7 @@ vk_common_SignalSemaphore(VkDevice _device,
+ {
+    VK_FROM_HANDLE(vk_device, device, _device);
+    VK_FROM_HANDLE(vk_semaphore, semaphore, pSignalInfo->semaphore);
++
+    struct vk_sync *sync = vk_semaphore_get_active_sync(semaphore);
+    VkResult result;
+ 
+diff --git a/src/vulkan/runtime/vk_sync_timeline.c b/src/vulkan/runtime/vk_sync_timeline.c
+index 4df11d8..7c62a6f 100644
+--- a/src/vulkan/runtime/vk_sync_timeline.c
++++ b/src/vulkan/runtime/vk_sync_timeline.c
+@@ -447,10 +447,22 @@ vk_sync_timeline_signal_locked(struct vk_device *device,
+                                struct vk_sync_timeline_state *state,
+                                uint64_t value)
+ {
++   if (unlikely(vk_device_is_lost(device))) {
++      /* Nothing will signal the waiters anymore. */
++      u_cnd_monotonic_broadcast(&state->cond);
++      return VK_ERROR_DEVICE_LOST;
++   }
++
+    VkResult result = vk_sync_timeline_gc_locked(device, state, true);
+    if (unlikely(result != VK_SUCCESS))
+       return result;
+ 
++   if (unlikely(vk_device_is_lost(device))) {
++      /* Nothing will signal the waiters anymore. */
++      u_cnd_monotonic_broadcast(&state->cond);
++      return VK_ERROR_DEVICE_LOST;
++   }
++
+    if (unlikely(value <= state->highest_past)) {
+       return vk_device_set_lost(device, "Timeline values must only ever "
+                                         "strictly increase.");
+@@ -514,6 +526,9 @@ vk_sync_timeline_wait_locked(struct vk_device *device,
+     * time point pending that's at least as high as wait_value.
+     */
+    while (state->highest_pending < wait_value) {
++      if (unlikely(vk_device_is_lost_no_report(device)))
++         return VK_ERROR_DEVICE_LOST;
++
+       int ret = u_cnd_monotonic_timedwait(&state->cond, &state->mutex,
+                                           &abs_timeout_ts);
+       if (ret == thrd_timedout)

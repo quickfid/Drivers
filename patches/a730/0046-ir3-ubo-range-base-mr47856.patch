@@ -1,0 +1,22 @@
+Subject: ir3/analyze_ubo_ranges: take global BASE into account
+SPDX-License-Identifier: MIT
+
+Uniform global loads were given a wrong range.
+
+Backport from Mesa (open merge request !47856, commits 14971ae7a3f).
+Author: Job Noorman <jnoorman@igalia.com>
+
+---
+diff --git a/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c b/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c
+index 63fd548..8157455 100644
+--- a/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c
++++ b/src/freedreno/ir3/ir3_nir_analyze_ubo_ranges.c
+@@ -22,6 +22,8 @@ get_ubo_load_range(nir_shader *nir, nir_intrinsic_instr *instr,
+     */
+    if (nir_src_is_const(instr->src[1])) {
+       offset = nir_src_as_uint(instr->src[1]);
++      if (nir_intrinsic_has_base(instr))
++         offset += nir_intrinsic_base(instr);
+       if (nir_intrinsic_has_offset_shift(instr))
+          offset <<= nir_intrinsic_offset_shift(instr);
+       size = nir_intrinsic_dest_components(instr) * 4;

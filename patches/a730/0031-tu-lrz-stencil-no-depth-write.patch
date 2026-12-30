@@ -1,0 +1,26 @@
+Subject: tu/lrz: keep LRZ writes after a stencil tested draw without depth writes
+SPDX-License-Identifier: GPL-3.0-only
+
+One such draw turned LRZ writes off for the rest of the render pass. It does not
+write depth, so it cannot write a wrong LRZ value.
+
+Found by chendo24 (Turnip Duo, MIT).
+
+---
+diff --git a/src/freedreno/vulkan/tu_lrz.cc b/src/freedreno/vulkan/tu_lrz.cc
+index 80527ca..3acb410 100644
+--- a/src/freedreno/vulkan/tu_lrz.cc
++++ b/src/freedreno/vulkan/tu_lrz.cc
+@@ -1554,9 +1554,10 @@ tu6_calculate_lrz_state(struct tu_cmd_buffer *cmd,
+               VK_COMPARE_OP_ALWAYS);
+ 
+       /* Stencil test happens after LRZ is written, so if stencil could kill
+-       * the fragment - we cannot write LRZ.
++       * the fragment - we cannot write LRZ. A draw that does not write depth
++       * does not write LRZ either.
+        */
+-      if (frag_may_be_killed_by_stencil) {
++      if (frag_may_be_killed_by_stencil && z_write_enable) {
+          tu_lrz_disable_write_for_rp(cmd, "Stencil may kill fragments");
+       }
+ 

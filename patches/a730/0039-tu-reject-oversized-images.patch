@@ -1,0 +1,66 @@
+Subject: tu: reject images larger than maxResourceSize
+SPDX-License-Identifier: MIT
+
+tu_image_init() never compared the image size with the limit it advertises.
+
+Backport from Mesa (merged, a90d9204b).
+Author: Birk Skyum <birk.skyum@pm.me>
+
+---
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 58709e4..cfbe9ff 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -4350,8 +4350,11 @@ tu_init_msrtss_attachments(struct tu_device *device,
+        */
+       vk_image_init(&device->vk, &images[i].vk, &image_info);
+ 
+-      TU_CALLX(device, tu_image_init)(device, &images[i], &image_info, DRM_FORMAT_MOD_INVALID, NULL,
+-                                      TU_IMAGE_ID_INTERNAL);
++      VkResult res = TU_CALLX(device, tu_image_init)(device, &images[i], &image_info,
++                                                     DRM_FORMAT_MOD_INVALID, NULL,
++                                                     TU_IMAGE_ID_INTERNAL);
++      if (res != VK_SUCCESS)
++         return res;
+ 
+       if (is_ds) {
+          depth_size = align64(depth_size, images[i].layout[0].base_align);
+diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
+index ac092eb..bfe41cb 100644
+--- a/src/freedreno/vulkan/tu_image.cc
++++ b/src/freedreno/vulkan/tu_image.cc
+@@ -795,6 +795,9 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+          if (image->vk.mip_levels != 1 || image->vk.extent.depth != 1)
+             return vk_error(device, VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT);
+ 
++         if (plane_layouts[i].rowPitch > UINT32_MAX)
++            return vk_error(device, VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT);
++
+          plane_layout.offset = plane_layouts[i].offset;
+          plane_layout.pitch = plane_layouts[i].rowPitch;
+          /* arrayPitch is intentionally not consumed here. fdl6_layout_image
+@@ -839,10 +842,10 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+        * add offset manually for extra layouts for planes
+        */
+       if (!plane_layouts && i > 0) {
+-         uint32_t offset = ALIGN_POT(image->total_size, 4096);
+-         for (int i = 0; i < image->vk.mip_levels; i++) {
+-            layout->slices[i].offset += offset;
+-            layout->ubwc_slices[i].offset += offset;
++         uint64_t offset = align64(image->total_size, 4096);
++         for (int level = 0; level < image->vk.mip_levels; level++) {
++            layout->slices[level].offset += offset;
++            layout->ubwc_slices[level].offset += offset;
+          }
+          layout->size += offset;
+       }
+@@ -897,6 +900,9 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+          image->vk.array_layers * sizeof(struct tu_subsampled_metadata);
+    }
+ 
++   if (image->total_size > UINT32_MAX)
++      return vk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++
+    return VK_SUCCESS;
+ }
+ TU_GENX(tu_image_init);

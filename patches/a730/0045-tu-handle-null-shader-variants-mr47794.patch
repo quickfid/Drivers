@@ -1,0 +1,125 @@
+Subject: tu: handle shaders that fail to compile
+SPDX-License-Identifier: MIT
+
+Rejected shaders (0004) returned NULL, and the driver read it.
+
+Backport from Mesa (open merge request !47794, commits 66adec0bfa8 2bdbd2acdad 09225ebfd85).
+Author: Enver Ikromov <owner@ph4ntom-rev.uz>
+
+---
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 5bd69a6..471afdf 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -2021,7 +2021,8 @@ tu_pipeline_builder_compile_shaders(struct tu_pipeline_builder *builder,
+    if (!cache_hit) {
+       if (builder->create_flags &
+           VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT_KHR) {
+-         return VK_PIPELINE_COMPILE_REQUIRED;
++         result = VK_PIPELINE_COMPILE_REQUIRED;
++         goto fail;
+       }
+ 
+       result = tu_compile_shaders(builder->device,
+@@ -2217,6 +2218,15 @@ fail:
+       vk_pipeline_cache_object_unref(&builder->device->vk,
+                                      &nir_shaders->base);
+ 
++   for (mesa_shader_stage stage = MESA_SHADER_VERTEX;
++        stage < ARRAY_SIZE(shaders);
++        stage = static_cast<mesa_shader_stage>(stage + 1)) {
++      if (shaders[stage]) {
++         vk_pipeline_cache_object_unref(&builder->device->vk,
++                                        &shaders[stage]->base);
++      }
++   }
++
+    return result;
+ }
+ 
+@@ -5131,6 +5141,10 @@ tu_compute_pipeline_create(VkDevice device,
+ 
+       nir_shader *nir = tu_spirv_to_nir(dev, pipeline_mem_ctx, flags,
+                                         stage_info, &key, MESA_SHADER_COMPUTE);
++      if (!nir) {
++         result = VK_ERROR_OUT_OF_HOST_MEMORY;
++         goto fail;
++      }
+ 
+       nir_initial_disasm = executable_info ?
+          nir_shader_as_str(nir, pipeline->base.executables_mem_ctx) : NULL;
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 0ffbd50..ad31c8c 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3755,9 +3755,15 @@ tu_shader_create(struct tu_device *dev,
+ 
+    struct ir3_shader *ir3_shader =
+       ir3_shader_from_nir(dev->compiler, nir, &options);
++   VkResult result;
+ 
+    shader->variant =
+       ir3_shader_create_variant(ir3_shader, ir3_key, executable_info);
++   if (!shader->variant) {
++      ir3_shader_destroy(ir3_shader);
++      result = VK_ERROR_OUT_OF_HOST_MEMORY;
++      goto fail;
++   }
+ 
+    if (ir3_exceeds_safe_constlen(shader->variant)) {
+       struct ir3_shader_key safe_constlen_key = *ir3_key;
+@@ -3765,6 +3771,11 @@ tu_shader_create(struct tu_device *dev,
+       shader->safe_const_variant =
+          ir3_shader_create_variant(ir3_shader, &safe_constlen_key,
+                                    executable_info);
++      if (!shader->safe_const_variant) {
++         ir3_shader_destroy(ir3_shader);
++         result = VK_ERROR_OUT_OF_HOST_MEMORY;
++         goto fail;
++      }
+    }
+ 
+    ir3_shader_destroy(ir3_shader);
+@@ -3834,14 +3845,23 @@ tu_shader_create(struct tu_device *dev,
+       break;
+    }
+ 
+-   VkResult result = tu_upload_shader(dev, shader);
+-   if (result != VK_SUCCESS) {
+-      vk_free(&dev->vk.alloc, shader);
+-      return result;
+-   }
++   result = tu_upload_shader(dev, shader);
++   if (result != VK_SUCCESS)
++      goto fail;
+ 
+    *shader_out = shader;
+    return VK_SUCCESS;
++
++fail:
++   if (shader->variant)
++      ralloc_free(const_cast<struct ir3_shader_variant *>(shader->variant));
++   if (shader->safe_const_variant) {
++      ralloc_free(
++         const_cast<struct ir3_shader_variant *>(shader->safe_const_variant));
++   }
++   vk_pipeline_cache_object_finish(&shader->base);
++   vk_free(&dev->vk.alloc, shader);
++   return result;
+ }
+ 
+ static void
+@@ -4078,10 +4098,12 @@ fail:
+    for (mesa_shader_stage stage = MESA_SHADER_VERTEX; stage < MESA_SHADER_STAGES;
+         stage = static_cast<mesa_shader_stage>(stage + 1)) {
+       if (shaders[stage]) {
+-         tu_shader_destroy(device, shaders[stage]);
++         vk_pipeline_cache_object_unref(&device->vk, &shaders[stage]->base);
++         shaders[stage] = NULL;
+       }
+       if (nir_out && nir_out[stage]) {
+          ralloc_free(nir_out[stage]);
++         nir_out[stage] = NULL;
+       }
+    }
+ 

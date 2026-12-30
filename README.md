@@ -1,6 +1,6 @@
 # Turnip A730
 
-👉 **[Download Latest Release — Turnip A730 v1.1.3](https://github.com/quickfid/Drivers/releases/latest)**
+👉 **[Download Latest Release — Turnip A730 v1.1.4](https://github.com/quickfid/Drivers/releases/latest)**
 
 <details open>
 <summary><b>🇷🇺 Русский</b></summary>
@@ -19,10 +19,10 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 | Файл | LTO | PGO | Для каких устройств и задач |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.3.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(PGO: BotW + Mario, горячие функции 100%)* |
-| **`Turnip-A730-v1.1.3-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.3-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
-| **`Turnip-A730-v1.1.3-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
+| **`Turnip-A730-v1.1.4.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(PGO: BotW + Mario, горячие функции 100%)* |
+| **`Turnip-A730-v1.1.4-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.4-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
+| **`Turnip-A730-v1.1.4-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
 > Не поддерживаются: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(нет `ARMv8.5-A`)* и **SD 8 Elite** *(Adreno 830)*.
 
@@ -55,10 +55,17 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 | **Полный цикл кадра (`p90`)** | `16.30–16.95 мс` | **`15.80 мс` (-0.50…1.15 мс)** |
 | **Среднее потребление / пик SoC** | — | **`3.28 Вт` / `64 °C`** *(0% троттлинга)* |
 
-### Что нового в `v1.1.3` (патчи KGSL, OQ, compute dedup и A7xx RB)
+### Что нового в `v1.1.4` (26 патчей из `pn5/pn6`, Turnip Duo и Mesa MRs)
+
+- **Память KGSL и GPU TLB:** починен `VK_EXT_external_memory_host` (`priv_len = size`, `IOCOHERENT | WRITEBACK`, SVM `USE_CPU_MAP`, `never_unmap`, кэшированные типы и учёт бюджета), добавлены **64 КБ окна SMMU PTE** (`Mesa #16460`) и **большие страницы GPU TLB (`64 КБ` / `1 МБ`)**.
+- **GPU LRZ / Early-Z, Compute и барьеры:** 4 патча сохранения LRZ/Early-Z (`vkCmdClearAttachments` до draw, stencil без depth write, branchless `VK_COMPARE_OP_EQUAL` со 100% PGO, FS side-effects без depth write), `SP_PS_INSTR_SIZE` context-roll только при росте compute-шейдера, UBWC-тайлы для 2D dispatch и пропуск лишнего сброса кэша на барьерах без `sparseResidencyAliased`.
+- **Компилятор и размер `.so`:** пропуск лишнего `safe_const_variant` для VS, ускорение `opt_jump` (**MR `!47855`**, до −37% времени компиляции больших шейдеров) и общие таблицы NIR (**MR `!46065`**, `−0.7 МБ`).
+- **Корректность и стабильность:** удалены битые float→int классы UBWC из `!47708` (фикс на Adreno 740), добавлен `ubwc_coherency_quirk` для A735 (`!47689`), защита `early_preamble` (`!47042`, `noinline` `!42153`), полные helper-лейны для `SHFL`/`MOVS`, защита при `DEVICE_LOST` и свежие бэкпорты Mesa (`504d7481`, `a90d9204`, `d0af0d6e`, `3b9f4532`, `!47417`, `!47794`, `!47856`, `!45698`).
+
+### Что было добавлено в `v1.1.3`
 
 - **Zero-submit present (`tu_knl_kgsl.cc`):** `vk_device::copy_sync_payloads` убирает пустой `QueueSubmit2` на каждом `vkQueuePresentKHR` (в паре с 0/1-wait fast-path в `kgsl_syncobj_merge`).
-- **`VK_EXT_external_memory_host` (`tu_knl_kgsl.cc` / `tu_device.cc`):** KGSL userptr import (`meta.json: "supportsHostPtrImport": true`) с корректным учётом бюджета кучи Vulkan (`tu_add_to_heap` под патч `0018`, отключается через `TU_HOST_PTR_IMPORT=0`).
+- **`VK_EXT_external_memory_host` (`tu_knl_kgsl.cc` / `tu_device.cc`):** KGSL userptr import (`meta.json: "supportsHostPtrImport": true`, отключается через `TU_HOST_PTR_IMPORT=0`).
 - **Батчинг `TU_OQ_WFI=2` и быстрый 32-битный OQ copy (`tu_query_pool.cc` / `tu_cmd_buffer.cc`):** отложенный WFI occlusion queries до конца рендер-пасса (`meta.json: "supportsQueryWaitSkip": true` для Peanuts Native / `core-v2`) + копирование 32-битных OQ одним резервом CS.
 - **Дедупликация compute-состояния (`tu_cmd_buffer.cc`):** пропуск повторной отправки одинакового compute state IB через PGO-безопасный `noinline`-помощник (`100%` совпадение всех горячих функций).
 - **A7xx BR-only защита RB-регистров (`tu_cmd_buffer.cc`):** `RB_CCU_CNTL` и `0x8e00..0x8eff` выполняются только в потоке BR — убирает AHB bus error на A7xx (включая Adreno 740 в `-noPGO`).
@@ -134,10 +141,10 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 | File | LTO | PGO | Best For |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.3.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh PGO: BotW + Mario, 100% hot-function match)* |
-| **`Turnip-A730-v1.1.3-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.3-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
-| **`Turnip-A730-v1.1.3-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
+| **`Turnip-A730-v1.1.4.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh PGO: BotW + Mario, 100% hot-function match)* |
+| **`Turnip-A730-v1.1.4-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.4-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
+| **`Turnip-A730-v1.1.4-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
 
 > Not supported: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(no `ARMv8.5-A`)* and **SD 8 Elite** *(Adreno 830)*.
 
@@ -170,10 +177,17 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 | **Full frame pipeline (`p90`)** | `16.30–16.95 ms` | **`15.80 ms` (-0.50–1.15 ms)** |
 | **Average power / peak SoC** | — | **`3.28 W` / `64 °C`** *(0% throttling)* |
 
-### What's New in `v1.1.3` (KGSL, OQ, Compute Dedup & A7xx RB Patches)
+### What's New in `v1.1.4` (26 Patches from `pn5/pn6`, Turnip Duo & Mesa MRs)
+
+- **KGSL Memory & GPU TLB:** Fixed `VK_EXT_external_memory_host` (`priv_len = size`, `IOCOHERENT | WRITEBACK`, SVM `USE_CPU_MAP`, `never_unmap`, cached-only memory types, heap budget exclusion); added **64 KiB SMMU PTE windows** (`Mesa #16460`) and **big GPU TLB pages (`64 KiB` / `1 MiB`)**.
+- **GPU LRZ / Early-Z, Compute & Barriers:** 4 hardware LRZ/Early-Z preservation patches (full depth clear before draws, stencil-without-depth-write, branchless PGO-safe `VK_COMPARE_OP_EQUAL`, FS side-effects without depth write); monotonic `SP_PS_INSTR_SIZE` context-roll elimination for compute dispatches; UBWC-friendly 2D dispatch tile height; skip shader-cache invalidation on barriers when no `sparseResidencyAliased` resources exist.
+- **Shader Compiler & Footprint:** Skip unused `safe_const_variant` on standalone VS, **Mesa MR `!47855`** (`opt_jump` ~37% faster large-shader compiles), and **Mesa MR `!46065`** (`-0.7 MiB` `.so` size via shared NIR algebraic tables).
+- **Correctness & Stability:** Removed corrupted float→int UBWC classes from `!47708` (Adreno 740 fix), added `ubwc_coherency_quirk` for Adreno 735 (`!47689`), hardened `early_preamble` (`!47042`, `noinline` `!42153`), full 4-of-4 helper lanes for `OPC_SHFL`/`OPC_MOVS`, `VK_ERROR_DEVICE_LOST` sync protection, plus upstream Mesa backports (`504d7481`, `a90d9204`, `d0af0d6e`, `3b9f4532`, `!47417`, `!47794`, `!47856`, `!45698`).
+
+### Added in `v1.1.3`
 
 - **Zero-submit present (`tu_knl_kgsl.cc`):** Implements `vk_device::copy_sync_payloads` to eliminate the empty `QueueSubmit2` round-trip on every `vkQueuePresentKHR` (paired with our 0/1-wait `kgsl_syncobj_merge` fast-path).
-- **`VK_EXT_external_memory_host` (`tu_knl_kgsl.cc` / `tu_device.cc`):** Adds KGSL userptr import (`meta.json: "supportsHostPtrImport": true`) with proper Vulkan heap budget accounting (`tu_add_to_heap` for patch `0018`; opt-out via `TU_HOST_PTR_IMPORT=0`).
+- **`VK_EXT_external_memory_host` (`tu_knl_kgsl.cc` / `tu_device.cc`):** Adds KGSL userptr import (`meta.json: "supportsHostPtrImport": true`; opt-out via `TU_HOST_PTR_IMPORT=0`).
 - **`TU_OQ_WFI=2` batched barriers & fast 32-bit OQ copy (`tu_query_pool.cc` / `tu_cmd_buffer.cc`):** Defers occlusion-query WFI barriers until render-pass end (`meta.json: "supportsQueryWaitSkip": true` for Peanuts Native / `core-v2`) plus single-reservation contiguous 32-bit OQ copies.
 - **Compute pipeline state dedup (`tu_cmd_buffer.cc`):** Skips redundant identical compute state IB emissions via a PGO-safe `noinline` helper preserving 100% hot-function PGO match.
 - **A7xx BR-only RB static config guard (`tu_cmd_buffer.cc`):** Guards `RB_CCU_CNTL` and `0x8e00..0x8eff` with `CP_COND_REG_EXEC(THREAD_MODE | BR)` to eliminate AHB bus error interrupts on A7xx (including Adreno 740 in `-noPGO`).

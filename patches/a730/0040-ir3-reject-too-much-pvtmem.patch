@@ -1,0 +1,55 @@
+Subject: ir3: reject shaders that exceed the pvtmem size
+SPDX-License-Identifier: MIT
+
+A shader that needs more private memory per thread than the hardware has
+crashed later instead of failing to compile.
+
+Backport from Mesa (merged, d0af0d6e0).
+Author: Rob Clark <rob.clark@oss.qualcomm.com>
+
+---
+diff --git a/src/freedreno/ir3/ir3_compiler.c b/src/freedreno/ir3/ir3_compiler.c
+index b0a0be9..2994ee4 100644
+--- a/src/freedreno/ir3/ir3_compiler.c
++++ b/src/freedreno/ir3/ir3_compiler.c
+@@ -368,6 +368,10 @@ ir3_compiler_create(struct fd_device *dev, const struct fd_dev_id *dev_id,
+ 
+    /* MEMSIZEPERITEM units; matches the a3xx/a4xx blobs' frame sizes. */
+    compiler->pvtmem_per_fiber_align = compiler->gen >= 4 ? 512 : 128;
++   /* Max MEMSIZEPERITEM is 128 on a6xx+.. likely the same on earlier
++    * gens, the only different is the units it is in (128 vs 512)
++    */
++   compiler->max_pvtmem_size = 128 * compiler->pvtmem_per_fiber_align;
+ 
+    compiler->has_isam_ssbo = compiler->gen >= 6;
+ 
+diff --git a/src/freedreno/ir3/ir3_compiler.h b/src/freedreno/ir3/ir3_compiler.h
+index 8f3f85a..eb0d4fc 100644
+--- a/src/freedreno/ir3/ir3_compiler.h
++++ b/src/freedreno/ir3/ir3_compiler.h
+@@ -173,6 +173,9 @@ struct ir3_compiler {
+    /* The byte increment of MEMSIZEPERITEM, the private memory per-fiber allocation. */
+    uint32_t pvtmem_per_fiber_align;
+ 
++   /* The maximum pvtmem size: */
++   uint32_t max_pvtmem_size;
++
+    /* Whether clip+cull distances are supported */
+    bool has_clip_cull;
+ 
+diff --git a/src/freedreno/ir3/ir3_compiler_nir.c b/src/freedreno/ir3/ir3_compiler_nir.c
+index e765835..f08dc7e 100644
+--- a/src/freedreno/ir3/ir3_compiler_nir.c
++++ b/src/freedreno/ir3/ir3_compiler_nir.c
+@@ -6328,6 +6328,11 @@ ir3_compile_shader_nir(struct ir3_compiler *compiler,
+    }
+ 
+    so->pvtmem_size = align(so->pvtmem_size, compiler->pvtmem_per_fiber_align);
++   if (so->pvtmem_size > compiler->max_pvtmem_size) {
++      ret = -ENOMEM;
++      mesa_loge("pvtmem_size exceeds max");
++      goto out;
++   }
+ 
+    /* Note that max_bary counts inputs that are not bary.f'd for FS: */
+    if (so->type == MESA_SHADER_FRAGMENT)

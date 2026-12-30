@@ -1,0 +1,49 @@
+Subject: ir3: no safe-constant variant for vertex shaders that never need one
+SPDX-License-Identifier: MIT
+
+With only a fragment shader behind it, a vertex shader of up to 256 constants is
+never the one that gets trimmed. Skips up to half of its compile work.
+
+From chendo24/turnip-adreno722-duo (MIT).
+Author: chendo24
+
+---
+diff --git a/src/freedreno/ir3/ir3_shader.h b/src/freedreno/ir3/ir3_shader.h
+index 2f1269b..8475793 100644
+--- a/src/freedreno/ir3/ir3_shader.h
++++ b/src/freedreno/ir3/ir3_shader.h
+@@ -1212,6 +1212,34 @@ ir3_const_reg(const struct ir3_const_state *const_state,
+ static inline bool
+ ir3_exceeds_safe_constlen(const struct ir3_shader_variant *v)
+ {
++   const struct ir3_compiler *compiler = v->compiler;
++
++   /* A standalone vertex shader (no geometry or tessellation stages) can only
++    * ever be paired with at most a fragment shader. Because ir3_trim_constlen()
++    * always trims the stage with the largest constlen first, whenever
++    * VS.constlen <= pipeline_limit / 2 and VS + FS > pipeline_limit, we must
++    * have FS > VS, so FS is always trimmed to safe_limit first and
++    * VS + safe_limit <= pipeline_limit already fits. Thus VS safe_const_variant
++    * can never be selected even when linked dynamically via GPL.
++    */
++   if (v->type == MESA_SHADER_VERTEX &&
++       !v->key.has_gs && !v->key.tessellation &&
++       compiler->gen >= 6) {
++      bool shared_consts_enable =
++         ir3_const_state(v)->push_consts_type == IR3_PUSH_CONSTS_SHARED;
++      uint32_t shared_consts_size = shared_consts_enable ?
++         compiler->shared_consts_size : 0;
++      uint32_t shared_consts_size_geom = shared_consts_enable ?
++         compiler->geom_shared_consts_size_quirk : 0;
++      uint32_t safe_limit = _ir3_max_const(v, true);
++      uint32_t pipeline_limit = compiler->max_const_pipeline - shared_consts_size;
++      uint32_t geom_limit = compiler->max_const_geom - shared_consts_size_geom;
++      uint32_t two_stage_limit = MIN2(pipeline_limit / 2, geom_limit);
++
++      if (two_stage_limit + safe_limit <= pipeline_limit)
++         return v->constlen > two_stage_limit;
++   }
++
+    return v->constlen > _ir3_max_const(v, true);
+ }
+ 

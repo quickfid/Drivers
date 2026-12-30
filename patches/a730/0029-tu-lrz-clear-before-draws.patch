@@ -1,0 +1,149 @@
+Subject: tu/lrz: keep LRZ when depth is cleared in the pass before the first draw
+SPDX-License-Identifier: GPL-3.0-only
+
+vkCmdClearAttachments() on depth turned LRZ off for the rest of the pass, also
+when it cleared the whole attachment before anything was drawn. That is the
+same as LOAD_OP_CLEAR, and the LRZ clear is only emitted when the pass is
+rendered, so set it up with the cleared value.
+
+---
+diff --git a/src/freedreno/vulkan/tu_clear_blit.cc b/src/freedreno/vulkan/tu_clear_blit.cc
+index 129ef9b..b97471f 100644
+--- a/src/freedreno/vulkan/tu_clear_blit.cc
++++ b/src/freedreno/vulkan/tu_clear_blit.cc
+@@ -5309,7 +5309,9 @@ tu_CmdClearAttachments(VkCommandBuffer commandBuffer,
+       if ((pAttachments[j].aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) == 0)
+          continue;
+ 
+-      tu_lrz_disable_during_renderpass<CHIP>(cmd, "CmdClearAttachments");
++      if (!tu_lrz_clear_before_draws<CHIP>(cmd, &pAttachments[j].clearValue.depthStencil,
++                                           rectCount, pRects))
++         tu_lrz_disable_during_renderpass<CHIP>(cmd, "CmdClearAttachments");
+    }
+ 
+    if (cmd->device->physical_device->info->props.has_generic_clear &&
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 43d4337..bfb09f6 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -6578,6 +6578,7 @@ tu_render_pass_state_merge(struct tu_cmd_buffer *cmd, const struct tu_render_pas
+    dst->disable_gmem |= src->disable_gmem;
+    dst->sysmem_single_prim_mode |= src->sysmem_single_prim_mode;
+    dst->lrz_disable_for_next_rp |= src->lrz_disable_for_next_rp;
++   dst->lrz_force_disabled |= src->lrz_force_disabled;
+    dst->lrz_write_disabled |= src->lrz_write_disabled;
+    dst->draw_cs_writes_to_cond_pred |= src->draw_cs_writes_to_cond_pred;
+    dst->shared_viewport |= src->shared_viewport;
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index 4c2bb89..6d86541 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -330,6 +330,7 @@ struct tu_render_pass_state
+    bool disable_gmem;
+    bool sysmem_single_prim_mode;
+    bool lrz_disable_for_next_rp;
++   bool lrz_force_disabled; /* draw_cs has disabled LRZ for the whole pass */
+    /* Sticky for the RP duration */
+    bool lrz_write_disabled;
+ 
+diff --git a/src/freedreno/vulkan/tu_lrz.cc b/src/freedreno/vulkan/tu_lrz.cc
+index ca0298a..1ed34c9 100644
+--- a/src/freedreno/vulkan/tu_lrz.cc
++++ b/src/freedreno/vulkan/tu_lrz.cc
+@@ -202,6 +202,7 @@ static void
+ tu_lrz_emit_force_disable_for_rp(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+ {
+    cmd->state.rp.lrz_disable_for_next_rp = true;
++   cmd->state.rp.lrz_force_disabled = true;
+ 
+    if (CHIP >= A7XX) {
+       const struct tu_reg_value reg = GRAS_SC_BIN_CNTL(CHIP, .force_lrz_dis = true);
+@@ -1104,6 +1105,70 @@ tu_lrz_disable_during_renderpass(struct tu_cmd_buffer *cmd,
+ }
+ TU_GENX(tu_lrz_disable_during_renderpass);
+ 
++/* vkCmdClearAttachments() of the whole depth attachment before the first draw
++ * of a render pass leaves depth in the same state as LOAD_OP_CLEAR does. The
++ * pass has not been rendered yet, so its own LRZ clear can still be set up
++ * with this value, instead of losing LRZ for the entire pass.
++ *
++ * Returns false when the clear isn't equivalent, LRZ must be disabled then.
++ */
++template <chip CHIP>
++bool
++tu_lrz_clear_before_draws(struct tu_cmd_buffer *cmd,
++                          const VkClearDepthStencilValue *value,
++                          uint32_t rect_count,
++                          const VkClearRect *rects)
++{
++   const struct tu_render_pass *pass = cmd->state.pass;
++   const struct tu_image_view *view = cmd->state.lrz.image_view;
++
++   if (!view || cmd->state.rp.drawcall_count || rect_count != 1 ||
++       cmd->state.rp.lrz_force_disabled ||
++       cmd->vk.level != VK_COMMAND_BUFFER_LEVEL_PRIMARY ||
++       cmd->state.predication_active || cmd->state.fdm_enabled ||
++       cmd->state.suspending || cmd->state.resuming ||
++       cmd->state.per_layer_render_area || pass->subpass_count != 1)
++      return false;
++
++   const struct tu_subpass *subpass = &pass->subpasses[0];
++   if (subpass->multiview_mask || subpass->unresolve_count ||
++       cmd->state.attachments[subpass->depth_stencil_attachment.attachment] != view)
++      return false;
++
++   const VkRect2D *area = &cmd->state.render_areas[0];
++   const VkRect2D *rect = &rects[0].rect;
++   if (area->offset.x || area->offset.y || rect->offset.x || rect->offset.y ||
++       area->extent.width != view->vk.extent.width ||
++       area->extent.height != view->vk.extent.height ||
++       rect->extent.width != view->vk.extent.width ||
++       rect->extent.height != view->vk.extent.height ||
++       rects[0].baseArrayLayer ||
++       rects[0].layerCount != view->vk.layer_count)
++      return false;
++
++   struct tu_lrz_state *lrz = &cmd->state.lrz;
++   lrz->valid = true;
++   lrz->valid_at_start = true;
++   lrz->reuse_previous_state = false;
++   lrz->gpu_dir_tracking =
++      cmd->device->physical_device->info->props.has_lrz_dir_tracking;
++   lrz->gpu_dir_set = false;
++   lrz->color_written_with_z_test = false;
++   lrz->has_lrz_write_with_skipped_color_writes = false;
++   lrz->prev_direction = TU_LRZ_UNKNOWN;
++   lrz->depth_clear_value.depthStencil = *value;
++   lrz->fast_clear = view->image->lrz_layout.lrz_fc_size > 0 &&
++                     tu_lrzfc_depth_supported<CHIP>(value->depth) &&
++                     !TU_DEBUG(NOLRZFC);
++
++   cmd->state.rp.lrz_disable_for_next_rp = false;
++   cmd->state.rp.lrz_disable_reason = NULL;
++   cmd->state.rp.lrz_disabled_at_draw = 0;
++   cmd->state.dirty |= TU_CMD_DIRTY_LRZ;
++   return true;
++}
++TU_GENX(tu_lrz_clear_before_draws);
++
+ template <chip CHIP>
+ static void
+ tu_lrz_emit_disable_write_for_rp(struct tu_cs *cs)
+diff --git a/src/freedreno/vulkan/tu_lrz.h b/src/freedreno/vulkan/tu_lrz.h
+index c475655..4876234 100644
+--- a/src/freedreno/vulkan/tu_lrz.h
++++ b/src/freedreno/vulkan/tu_lrz.h
+@@ -123,6 +123,13 @@ void
+ tu_lrz_disable_during_renderpass(struct tu_cmd_buffer *cmd,
+                                  const char *reason);
+ 
++template <chip CHIP>
++bool
++tu_lrz_clear_before_draws(struct tu_cmd_buffer *cmd,
++                          const VkClearDepthStencilValue *value,
++                          uint32_t rect_count,
++                          const VkClearRect *rects);
++
+ template <chip CHIP>
+ void
+ tu_lrz_flush_valid_at_secondary_rp_boundary(

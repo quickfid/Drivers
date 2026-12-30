@@ -1,0 +1,140 @@
+Subject: tu/kgsl: imported host memory belongs to the application
+SPDX-License-Identifier: GPL-3.0-only
+
+The host pointer import never worked, and more was wrong behind that:
+- the kernel takes the size of the import from priv_len, which held the size
+  of the argument struct, so every import failed;
+- it was subtracted from the heap usage on free but never added, since Mesa
+  moved the accounting into the fd and AHardwareBuffer paths. After enough
+  frees every allocation failed;
+- vkUnmapMemory() unmapped the application's own pages;
+- it was offered as every memory type without asking the kernel for IO
+  coherency. The kernel silently drops that flag unless the cache mode says
+  cached too, so set both, offer the cached types only, and hide the extension
+  on parts without IO coherent memory.
+
+Memory inside the SVM window of the kernel (0x1000000000 to 0x4000000000) now
+gets the same address on the GPU as on the CPU, like in Evenwake (GPL-3.0).
+verify/host_ptr_test.c checks all of this on a phone.
+
+---
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 777eff7..00c8d0e 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -372,9 +372,13 @@ get_device_extensions(const struct tu_physical_device *device,
+       .EXT_extended_dynamic_state2 = true,
+       .EXT_extended_dynamic_state3 = true,
+       .EXT_external_memory_dma_buf = true,
++      /* Without IO coherency the GPU can't see the application's own writes to
++       * its memory, and nobody flushes them.
++       */
+       .EXT_external_memory_host =
+          device->instance->knl->bo_init_userptr != NULL &&
+-         debug_get_bool_option("TU_HOST_PTR_IMPORT", true),
++         debug_get_bool_option("TU_HOST_PTR_IMPORT", true) &&
++         device->has_cached_coherent_memory,
+       .EXT_filter_cubic = device->info->props.has_tex_filter_cubic,
+       .EXT_fragment_density_map = true,
+       .EXT_fragment_density_map_offset = true,
+@@ -3804,8 +3808,6 @@ tu_AllocateMemory(VkDevice _device,
+          result = tu_bo_init_userptr(device, &mem->bo,
+                                      pAllocateInfo->allocationSize,
+                                      alignment, alloc_flags,
+                                      host_ptr_info->pHostPointer);
+-         if (result == VK_SUCCESS)
+-            result = tu_add_to_heap(device, mem->bo);
+       }
+    } else if (fd_info && fd_info->handleType) {
+@@ -3916,8 +3920,11 @@ _tu_destroy_memory(struct tu_device *device,
+                   struct tu_device_memory *mem)
+ {
+    if (mem->bo) {
+-      vk_memory_budget_sub(device->physical_device->memory_budget, 0,
+-                           mem->bo->size);
++      /* Imported host memory belongs to the application and was never added. */
++      if (!mem->bo->userptr) {
++         vk_memory_budget_sub(device->physical_device->memory_budget, 0,
++                              mem->bo->size);
++      }
+       tu_bo_finish(device, mem->bo);
+    }
+ 
+@@ -4783,8 +4790,13 @@ tu_GetMemoryHostPointerPropertiesEXT(
+    if (!pHostPointer || ((uintptr_t)pHostPointer % os_page_size) != 0)
+       return VK_ERROR_INVALID_EXTERNAL_HANDLE;
+ 
+-   pMemoryHostPointerProperties->memoryTypeBits =
+-      (1 << device->physical_device->memory.non_lazy_type_count) - 1;
++   /* Host memory is CPU cached, so only the cached types describe it. */
++   const struct tu_physical_device *pdev = device->physical_device;
++   pMemoryHostPointerProperties->memoryTypeBits = 0;
++   for (unsigned i = 0; i < pdev->memory.non_lazy_type_count; i++) {
++      if (pdev->memory.types[i] & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)
++         pMemoryHostPointerProperties->memoryTypeBits |= 1u << i;
++   }
+    return VK_SUCCESS;
+ }
+ 
+diff --git a/src/freedreno/vulkan/tu_knl_kgsl.cc b/src/freedreno/vulkan/tu_knl_kgsl.cc
+index 8a727cd..ef73ffc 100644
+--- a/src/freedreno/vulkan/tu_knl_kgsl.cc
++++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
+@@ -555,13 +555,33 @@ kgsl_bo_init_userptr(struct tu_device *dev,
+    };
+    struct kgsl_gpuobj_import req = {
+       .priv = reinterpret_cast<uintptr_t>(&import_user),
+-      .priv_len = sizeof(import_user),
+-      .flags = kgsl_align_flag(align),
++      /* For user memory the kernel takes the size of the import from here. */
++      .priv_len = size,
++      /* The application's pages are CPU cached. The kernel silently drops
++       * IOCOHERENT unless the cache mode says so too, and the GPU would then
++       * read stale data past the CPU caches.
++       */
++      .flags = kgsl_align_flag(align) | KGSL_MEMFLAGS_IOCOHERENT |
++               (KGSL_CACHEMODE_WRITEBACK << KGSL_CACHEMODE_SHIFT),
+       .type = KGSL_USER_MEM_TYPE_ADDR,
+    };
+ 
+-   if (safe_ioctl(dev->physical_device->local_fd,
+-                  IOCTL_KGSL_GPUOBJ_IMPORT, &req)) {
++   /* Inside its SVM window (0x1000000000 to 0x4000000000 on 64-bit kernels) the
++    * kernel can put the memory at the same address for the GPU, which saves the
++    * application a translation. Anywhere else it picks an address.
++    */
++   const uint64_t import_flags = req.flags;
++   req.flags |= KGSL_MEMFLAGS_USE_CPU_MAP;
++   int ret = dev->physical_device->has_set_iova
++                ? safe_ioctl(dev->physical_device->local_fd,
++                             IOCTL_KGSL_GPUOBJ_IMPORT, &req)
++                : -1;
++   if (ret) {
++      req.flags = import_flags;
++      ret = safe_ioctl(dev->physical_device->local_fd,
++                       IOCTL_KGSL_GPUOBJ_IMPORT, &req);
++   }
++   if (ret) {
+       return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
+                        "Failed to import host pointer (%s)", strerror(errno));
+    }
+@@ -590,12 +610,19 @@ kgsl_bo_init_userptr(struct tu_device *dev,
+       .iova = info_req.gpuaddr,
+       .map = host_ptr,
+       .name = tu_debug_bos_add(dev, info_req.size, "userptr"),
++      .never_unmap = true, /* the mapping is the application's own */
+       .refcnt = 1,
+       .shared_fd = -1,
++      .unique_id = req.id,
+       .userptr = true,
+    };
+ 
++   tu_dump_bo_init(dev, bo);
++
+    *out_bo = bo;
++
++   TU_RMV(bo_allocate, dev, bo);
++
+    return VK_SUCCESS;
+ }
+ 
