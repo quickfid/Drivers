@@ -1,6 +1,6 @@
 # Turnip A730
 
-👉 **[Download Latest Release — Turnip A730 v1.1.5](https://github.com/quickfid/Drivers/releases/latest)**
+👉 **[Download Latest Release — Turnip A730 v1.1.6](https://github.com/quickfid/Drivers/releases/latest)**
 
 <details open>
 <summary><b>🇷🇺 Русский</b></summary>
@@ -12,17 +12,17 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 - **100% честная графика (`FP32`):** никаких даунгрейдов точности, отключённых эффектов или спидхаков — нативная картинка во всей библиотеке Nintendo Switch, хоумбрю, DXVK и VKD3D.
 - **Заметно быстрее стоковых и сторонних сборок Turnip:** в реальных замерах на POCO F5 Pro обходит `Turnip_A6xx_A7xx_P1-Fix` по барьерам CPU (**`-64%`**), `part submits` (**`-54%`**), рендер-пассам (**`-26%`**), `vkQueueSubmit` (**`-27%`**) и времени GPU/кадра (**`-1.5…-2.2 мс`**).
 - **Чистый PGO (`1.12 млрд` счётчиков, 100% совпадение всех горячих функций):** свежий мульти-игровой профиль (*BotW* + *Super Mario Odyssey*) с исправленным `noinline`-хуком сброса профиля и строгим CI-гейтом — ускорение `vkQueueSubmit` (**`-10%` тактов CPU**) и рендер-пассов (**`-6%`**) без единого риска для картинки.
-- **Оптимизированный режим питания KGSL из коробки:** контекстный `TU_A730_PWR_CONSTRAINT=2` включён по умолчанию (без спама `KGSL_CMDBATCH_PWR_CONSTRAINT` на каждом из ~55 сабмитов/кадр) — никаких переменных окружения прописывать не нужно.
+- **Универсальный адаптивный гувернёр питания KGSL из коробки:** `TU_A730_PWR_CONSTRAINT=auto` включён по умолчанию — сам определяет целевой FPS и относительную загрузку GPU, держит спокойный контекстный базовый уровень против «пилы» DCVS и автоматически подстраивается под ядро (плавный процентный пол `PWR_PERC` на новых Snapdragon или точечный буст на пиках на SM8475/старших ядрах). Ручные режимы `2 | 1 | 0` сохранены.
 - **Проверенная выносливость в долгих сессиях:** в 20-минутном стресс-тесте *BotW* (в чехле, с включённым Wi-Fi и сотовой сетью) драйвер показал **`4.27 Вт`**, пик SoC **`74 °C`**, стабильные **`30.21 FPS`** в нагруженных сценах и **0 утечек ОЗУ** (`1700 → 2250 MiB`).
 
 ### Выбор файла и совместимость
 
 | Файл | LTO | PGO | Для каких устройств и задач |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.5.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(PGO: BotW + Mario, горячие функции 100%)* |
-| **`Turnip-A730-v1.1.5-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.5-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
-| **`Turnip-A730-v1.1.5-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
+| **`Turnip-A730-v1.1.6.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(PGO: BotW + Mario, горячие функции 100%)* |
+| **`Turnip-A730-v1.1.6-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.6-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
+| **`Turnip-A730-v1.1.6-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
 > Не поддерживаются: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(нет `ARMv8.5-A`)* и **SD 8 Elite** *(Adreno 830)*.
 
@@ -55,7 +55,14 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 | **Полный цикл кадра (`p90`)** | `16.30–16.95 мс` | **`15.80 мс` (-0.50…1.15 мс)** |
 | **Среднее потребление / пик SoC** | — | **`3.28 Вт` / `64 °C`** *(0% троттлинга)* |
 
-### Что нового в `v1.1.5` («Shader Turbo Pack» — 4 патча, 100% PGO)
+### Что нового в `v1.1.6` («Command Stream & Adaptive KGSL Pack» — 4 оптимизации, 100% PGO)
+
+- **Thread-Local 2-way кэш Tiling Config (`tu_util.cc` / `tu_device.cc` — Turnip A730):** 32-слотовый кэш (~19 КБ в L1/L2, без мьютексов, точный 48-байтовый `memcmp` с уникальным `dev_gen_id`) убирает **~256 аппаратных делений `UDIV` на каждый `vkCmdBeginRendering()`** (~1200–1800 раз/сек в BotW, ~99.5% попаданий).
+- **Pre-Baked `tu_init_hw()` (`tu_cmd_buffer.cc` / `tu_device.h` — Turnip A730):** ленивое запекание константного блока инициализации GPU (~100–130 PM4 dword'ов) и воспроизведение одним `memcpy` на каждом из ~30 чанк-CB/кадр (~900 раз/сек). Побитово идентичный поток команд.
+- **Умный пропуск лишних CCU flush в `tu_EndCommandBuffer()` (`tu_cmd_buffer.cc` / `tu_cmd_buffer.h` — Turnip A730):** 1-битный `ccu_sysmem_dirty` + проверка `TU_CMD_CCU_GMEM` убирает холостые `CCU_CLEAN_COLOR | DEPTH` после GMEM и чистых compute/transfer primary CB (PGO-чистый `noinline`-помощник, полная защита sysmem / blit / secondary / `suspend_resume`).
+- **Универсальный адаптивный гувернёр `TU_A730_PWR_CONSTRAINT=auto` (`tu_knl_kgsl.cc` — Turnip A730):** авто-детект бюджета кадра (20/30/40/60/90/120 FPS), оценка загрузки по `pending_pct` + GPU wait-stall + отставанию кадра, анти-«пильный» базовый контекст `KGSL_CONTEXT_PWR_CONSTRAINT`, авто-проб `KGSL_CONSTRAINT_PWR_PERC` для новых ядер (плавные ступени `NONE / 55% / 72% / 88%`) и точечный `CMDBATCH` буст на пиках для SM8475 / SD 8+ Gen 1 / 7+ Gen 2 / 8 Gen 2. Zero-CFG-change в `kgsl_queue_submit`; ручные режимы `2 | 1 | 0` сохранены.
+
+### Что было добавлено в `v1.1.5` («Shader Turbo Pack» — 4 патча, 100% PGO)
 
 - **Zero-Deserialize быстрый путь кэша GPL+LTO (`tu_pipeline.cc` / `tu_shader.cc` — Turnip A730):** прямое хэширование готовых байт сериализованного NIR без распаковки/переупаковки на cache hit (100% совместимость со старым кэшем, **5–20×** быстрее) + сериализация на месте без `nir_shader_clone()`.
 - **Точный отказ от лишней двойной компиляции `safe_const_variant` (`tu_pipeline.cc` / `tu_shader.cc` — Turnip A730):** проверка `ir3_trim_constlen()` (включая `empty_fs` на depth-only/теневых проходах) по всем стадиям полных/LTO пайплайнов — тяжёлые FS/GS (`constlen > 128`) больше не компилируются дважды, кэш компактнее и `shader->variant` не получает паразитное раздувание `pvtmem`.
@@ -126,7 +133,7 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 ### Установка (Peanuts Native)
 1. Скачайте `.zip` (не распаковывая) → **Settings → Graphics → GPU driver → From a file**.
-2. В **Extra environment** ничего дополнительно прописывать не нужно — оптимальный режим питания (`TU_A730_PWR_CONSTRAINT=2`) уже включён по умолчанию. Для *Pokémon S/V* (фикс лесенок): добавьте `TU_UBO_SUBVEC4_LDC=1`.
+2. В **Extra environment** ничего дополнительно прописывать не нужно — адаптивный режим питания (`TU_A730_PWR_CONSTRAINT=auto`) уже включён по умолчанию (ручные режимы `2 | 1 | 0` сохранены). Для *Pokémon S/V* (фикс лесенок): добавьте `TU_UBO_SUBVEC4_LDC=1`.
 3. Оценивайте плавность со 2-го запуска (после пересборки кэша шейдеров).
 
 </details>
@@ -141,17 +148,17 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 - **100% Native `FP32` Accuracy:** Zero precision downgrades, disabled effects, or visual hacks — full compatibility across the Nintendo Switch library, homebrew, DXVK, and VKD3D.
 - **Significantly faster than stock & third-party Turnip builds:** On POCO F5 Pro, beats `Turnip_A6xx_A7xx_P1-Fix` in CPU barriers (**`-64%`**), `part submits` (**`-54%`**), render passes (**`-26%`**), `vkQueueSubmit` (**`-27%`**), and GPU frame time (**`-1.5…-2.2 ms`**).
 - **Fresh PGO (`1.12B` counts, 100% hot-function match):** Multi-game *BotW* + *Super Mario Odyssey* profiles with a `noinline` flush hook and strict CI freshness gate — cutting `vkQueueSubmit` CPU cycles (**`-10%`**) and render-pass cost (**`-6%`**) with zero visual risk.
-- **Tuned KGSL power mode out of the box:** Context-only `TU_A730_PWR_CONSTRAINT=2` is enabled by default (eliminating redundant per-batch `KGSL_CMDBATCH_PWR_CONSTRAINT` across ~55 submits/frame) — no environment variables required.
+- **Universal adaptive KGSL power governor out of the box:** `TU_A730_PWR_CONSTRAINT=auto` is enabled by default — auto-detects target FPS and GPU load ratio across any Snapdragon chip, maintains a steady anti-sawtooth context baseline, and probes kernel capabilities at startup (smooth `PWR_PERC` floors on newer kernels, targeted spike `CMDBATCH` boost on SM8475/older kernels). Manual `2 | 1 | 0` overrides remain supported.
 - **Proven long-session endurance:** In a 20-minute *BotW* torture test (in a phone case, Wi-Fi & cellular ON), averaged **`4.27 W`**, **`74 °C`** peak SoC, locked **`30.21 FPS`** in heavy scenes, and **0 RAM leaks** (`1700 → 2250 MiB`).
 
 ### File Selection & Compatibility
 
 | File | LTO | PGO | Best For |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.5.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh PGO: BotW + Mario, 100% hot-function match)* |
-| **`Turnip-A730-v1.1.5-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.5-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
-| **`Turnip-A730-v1.1.5-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
+| **`Turnip-A730-v1.1.6.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh PGO: BotW + Mario, 100% hot-function match)* |
+| **`Turnip-A730-v1.1.6-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.6-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
+| **`Turnip-A730-v1.1.6-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
 
 > Not supported: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(no `ARMv8.5-A`)* and **SD 8 Elite** *(Adreno 830)*.
 
@@ -184,7 +191,14 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 | **Full frame pipeline (`p90`)** | `16.30–16.95 ms` | **`15.80 ms` (-0.50–1.15 ms)** |
 | **Average power / peak SoC** | — | **`3.28 W` / `64 °C`** *(0% throttling)* |
 
-### What's New in `v1.1.5` ("Shader Turbo Pack" — 4 Patches, 100% PGO)
+### What's New in `v1.1.6` ("Command Stream & Adaptive KGSL Pack" — 4 Optimizations, 100% PGO)
+
+- **Thread-Local 2-Way Tiling-Config Cache (`tu_util.cc` / `tu_device.cc` — Turnip A730):** Zero-lock 32-entry (~19 KiB in L1/L2) cache keyed by a zero-padding 48-byte `memcmp` with unique `dev_gen_id`, eliminating **~256 integer `UDIV` divisions per `vkCmdBeginRendering()`** (~1200–1800 calls/sec in BotW, ~99.5% hit rate).
+- **Pre-Baked `tu_init_hw()` (`tu_cmd_buffer.cc` / `tu_device.h` — Turnip A730):** Lazily records the device-constant ~100–130 dword GPU init packet block once per `VkDevice` and replays it with a single `memcpy()` on every chunk command buffer (~900×/sec). Bit-for-bit identical GPU stream.
+- **Smart CCU Flush Elision at `tu_EndCommandBuffer()` (`tu_cmd_buffer.cc` / `tu_cmd_buffer.h` — Turnip A730):** 1-bit `ccu_sysmem_dirty` + `TU_CMD_CCU_GMEM` check skips redundant `CCU_CLEAN_COLOR | DEPTH` on clean GMEM and pure compute/transfer primary CBs via a PGO-clean `noinline` helper (full safety for sysmem, 2D/3D blits, secondary CBs, and `suspend_resume`).
+- **Universal Adaptive `TU_A730_PWR_CONSTRAINT=auto` Governor (`tu_knl_kgsl.cc` — Turnip A730):** Auto-detects target frame budget (20/30/40/60/90/120 fps), tracks GPU load via `pending_pct` + wait-stall + frame lag with asymmetric hysteresis, keeps an anti-sawtooth `KGSL_CONTEXT_PWR_CONSTRAINT` baseline, and probes kernel capabilities at startup (smooth `KGSL_CONSTRAINT_PWR_PERC` tiers on newer Snapdragon kernels; targeted spike `CMDBATCH` boost on SM8475 / SD 8+ Gen 1 / 7+ Gen 2 / 8 Gen 2). Zero CFG changes in `kgsl_queue_submit`; manual `2 | 1 | 0` overrides retained.
+
+### Added in `v1.1.5` ("Shader Turbo Pack" — 4 Patches, 100% PGO)
 
 - **Zero-Deserialize GPL+LTO Cache Fast-Path (`tu_pipeline.cc` / `tu_shader.cc` — Turnip A730):** Hashes retained serialized NIR bytes directly without deserializing/re-serializing on GPL cache hits (100% compatible with existing disk caches, **5–20×** faster cache hits) and serializes post-link NIR in place without `nir_shader_clone()`.
 - **Exact `safe_const_variant` Elimination (`tu_pipeline.cc` / `tu_shader.cc` — Turnip A730):** Evaluates `ir3_trim_constlen()` across all stages (including `empty_fs` for depth-only/shadow pipelines) on complete monolithic & LTO pipelines before compiling `safe_const_variant` — avoids redundant 2× compiles of constant-heavy FS/GS shaders, shrinks disk cache & warm GPU uploads, and prevents unused `safe_const_variant` `pvtmem`/`per_wave` inflation.
@@ -222,7 +236,7 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 ### Installation (Peanuts Native)
 1. Download the `.zip` (do not extract) → **Settings → Graphics → GPU driver → From a file**.
-2. No extra environment variables are needed (`TU_A730_PWR_CONSTRAINT=2` is active by default). For *Pokémon S/V* staircase fix, optionally add `TU_UBO_SUBVEC4_LDC=1`.
+2. No extra environment variables are needed (`TU_A730_PWR_CONSTRAINT=auto` is active by default; manual `2 | 1 | 0` overrides remain supported). For *Pokémon S/V* staircase fix, optionally add `TU_UBO_SUBVEC4_LDC=1`.
 3. Evaluate smoothness from the 2nd launch onward (after shader cache rebuild).
 
 </details>

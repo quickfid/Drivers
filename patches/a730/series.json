@@ -90,8 +90,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "Lock-free userspace KGSL retired timestamp cache (skips redundant fence/timeline ioctls), zero-alloc TLS submit cache, KGSL priority 5 + VK type + context-only PWR_CONSTRAINT=2 default (configurable 2|1|0)",
-    "ru": "Lock-free userspace-кэш завершённых GPU timestamps (убирает лишние ioctl), zero-alloc vkQueueSubmit с полным сбросом, приоритет KGSL 5 и режим питания PWR_CONSTRAINT=2 по умолчанию (настраивается 2|1|0)",
+    "summary": "Lock-free 64-bit userspace KGSL retired timestamp cache, zero-alloc TLS submit cache, KGSL priority 5 + VK type, and Universal Adaptive Budget-Normalized Predictive PWR_CONSTRAINT=auto governor (default auto; manual 2|1|0; runtime PWR_PERC probe for newer Snapdragon kernels) (Turnip A730)",
+    "ru": "64-битный lock-free кэш GPU timestamps, zero-alloc TLS-слот сабмита, приоритет KGSL 5 + тип VK и универсальный адаптивный гувернёр питания TU_A730_PWR_CONSTRAINT=auto с авто-детектом FPS, нагрузкой gpu_busy/budget и авто-пробом PWR_PERC на новых ядрах (ручные режимы 2|1|0 сохранены — автор Turnip A730)",
     "added_after": "1.0.16",
     "kind": "perf"
   },
@@ -763,6 +763,36 @@
     "summary": "ir3/liveness: allocate live-in and live-out bitsets in a single contiguous interleaved calloc slab (Mesa MR 47854 by Artem Peshkov) + skip redundant qsort in ir3_liveness_index_uses (Turnip A730)",
     "ru": "Единый смежный calloc-буфер live_in/live_out в ir3_liveness (Mesa MR !47854, автор Artem Peshkov) + пропуск лишних qsort() в ir3_liveness_index_uses (автор Turnip A730)",
     "added_after": "1.1.4",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0055-tu-smart-ccu-flush-elision.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu: track ccu_sysmem_dirty and skip redundant CCU color/depth cleans at tu_EndCommandBuffer() for clean GMEM/compute primary CBs via PGO-safe noinline helper (Turnip A730)",
+    "ru": "Умный пропуск лишних CCU_CLEAN_COLOR/DEPTH в tu_EndCommandBuffer() для чистых GMEM и compute/transfer primary CB через PGO-безопасный noinline-помощник (автор Turnip A730)",
+    "added_after": "1.1.5",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0056-tu-prebaked-init-hw.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu: lazily pre-bake device-constant tu_init_hw() PM4 packet block once per VkDevice and replay via memcpy on subsequent primary command buffers (Turnip A730)",
+    "ru": "Ленивое запекание константного блока инициализации tu_init_hw() на VkDevice и воспроизведение одним memcpy на каждом чанк-CB — побитово идентичный поток команд (автор Turnip A730)",
+    "added_after": "1.1.5",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0057-tu-dynamic-tiling-config-cache.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu: add lock-free 32-entry (16x2-way) thread_local tiling-config cache with exact 48-byte memcmp in tu_framebuffer_init_tiling_config() for dynamic rendering (Turnip A730)",
+    "ru": "Thread-local 2-way кэш (32 слота, 48-байтовый memcmp) для tu_framebuffer_init_tiling_config() — убирает ~256 аппаратных делений UDIV на каждом vkCmdBeginRendering() (автор Turnip A730)",
+    "added_after": "1.1.5",
     "kind": "perf"
   }
 ]

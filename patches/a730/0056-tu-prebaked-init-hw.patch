@@ -1,0 +1,130 @@
+Subject: tu: pre-bake static tu_init_hw() packet sequence per device
+SPDX-License-Identifier: MIT
+
+In chunked-submission workloads (such as Peanuts Native emitting ~30 primary
+command buffers per frame at 30-60 fps), tu_init_hw() re-emits the exact same
+~100-130 static PM4 dwords (thread control, invalidations, SP_UPDATE_CNTL,
+tu6_init_static_regs, tu_init_hw_rp, initial sysmem CCU/VPC config, and
+tu_disable_draw_states) ~900-1800 times per second.
+
+Lazily record this device-constant packet block once on the first primary
+command buffer (lock-free 3-state atomic capture in struct tu_device, guarded
+by cs->mode == TU_CS_MODE_GROW, !dbg_cmdbuf_stomp_cs, !TU_DEBUG(SYNC),
+!TU_BREADCRUMBS_ENABLED, and contiguous-chunk verification) and replay it via
+a single tu_cs_reserve() + memcpy() on subsequent command buffers.
+
+The emitted GPU command stream and CPU command-buffer state updates are
+bit-for-bit identical to the uncached path.
+
+Author: Turnip A730
+---
+diff --git a/src/freedreno/vulkan/tu_device.h b/src/freedreno/vulkan/tu_device.h
+index 1111111..2222222 100644
+--- a/src/freedreno/vulkan/tu_device.h
++++ b/src/freedreno/vulkan/tu_device.h
+@@ -502,6 +502,13 @@ struct tu_device
+ 
+    /* Monotonically increasing counter assigned to each tu_image at creation. */
+    uint64_t next_image_id;
++
++   /* Lazily pre-baked static PM4 packet block for tu_init_hw().
++    * state: 0 = uninit, 1 = recording, 2 = ready, 3 = disabled.
++    */
++   uint32_t init_hw_template_state;
++   uint32_t init_hw_template_dwords;
++   uint32_t init_hw_template[384];
+ };
+ VK_DEFINE_HANDLE_CASTS(tu_device, vk.base, VkDevice, VK_OBJECT_TYPE_DEVICE)
+ 
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 1111111..2222222 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -2673,10 +2673,53 @@ TU_GENX(tu_init_hw_rp);
+ 
+ template <chip CHIP>
+ static void
+-tu_init_hw(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
++tu_init_hw_emit_static(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+ {
+    struct tu_device *dev = cmd->device;
+-   const struct tu_physical_device *phys_dev = dev->physical_device;
++
++#if !TU_BREADCRUMBS_ENABLED
++   const bool can_use_template =
++      cs->mode == TU_CS_MODE_GROW &&
++      !dev->dbg_cmdbuf_stomp_cs &&
++      !TU_DEBUG(SYNC);
++#else
++   const bool can_use_template = false;
++#endif
++
++   uint32_t tmpl_state = can_use_template
++      ? __atomic_load_n(&dev->init_hw_template_state, __ATOMIC_ACQUIRE)
++      : 3u;
++   if (likely(tmpl_state == 2u)) {
++      const uint32_t dwords = dev->init_hw_template_dwords;
++      tu_cs_reserve(cs, dwords);
++      if (likely(cs->status == VK_SUCCESS)) {
++         memcpy(cs->cur, dev->init_hw_template, dwords * sizeof(uint32_t));
++         cs->cur += dwords;
++      }
++      cmd->state.cache.pending_flush_bits &=
++         ~(TU_CMD_FLAG_WAIT_FOR_IDLE | TU_CMD_FLAG_CACHE_INVALIDATE);
++      cmd->state.ccu_state = TU_CMD_CCU_SYSMEM;
++      cmd->state.dirty |= TU_CMD_DIRTY_DRAW_STATE;
++      return;
++   }
++
++   bool recording = false;
++   uint32_t *saved_start = NULL;
++   uint32_t *saved_end = NULL;
++   if (can_use_template && tmpl_state == 0u) {
++      uint32_t expected = 0u;
++      if (__atomic_compare_exchange_n(&dev->init_hw_template_state, &expected, 1u,
++                                      false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
++         tu_cs_reserve(cs, ARRAY_SIZE(dev->init_hw_template));
++         if (cs->status == VK_SUCCESS) {
++            recording = true;
++            saved_start = cs->cur;
++            saved_end = cs->end;
++         } else {
++            __atomic_store_n(&dev->init_hw_template_state, 0u, __ATOMIC_RELEASE);
++         }
++      }
++   }
+ 
+    if (CHIP == A6XX) {
+       tu_emit_event_write<CHIP>(cmd, cs, FD_CACHE_INVALIDATE);
+@@ -2722,6 +2750,31 @@ tu_init_hw(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+    cmd->state.ccu_state = TU_CMD_CCU_SYSMEM;
+ 
+    tu_disable_draw_states(cmd, cs);
++
++   if (unlikely(recording)) {
++      if (cs->status == VK_SUCCESS && cs->end == saved_end && cs->cur > saved_start) {
++         const size_t dwords = static_cast<size_t>(cs->cur - saved_start);
++         if (dwords <= ARRAY_SIZE(dev->init_hw_template)) {
++            memcpy(dev->init_hw_template, saved_start, dwords * sizeof(uint32_t));
++            dev->init_hw_template_dwords = static_cast<uint32_t>(dwords);
++            __atomic_store_n(&dev->init_hw_template_state, 2u, __ATOMIC_RELEASE);
++         } else {
++            __atomic_store_n(&dev->init_hw_template_state, 3u, __ATOMIC_RELEASE);
++         }
++      } else {
++         __atomic_store_n(&dev->init_hw_template_state, 0u, __ATOMIC_RELEASE);
++      }
++   }
++}
++
++template <chip CHIP>
++static void
++tu_init_hw(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
++{
++   struct tu_device *dev = cmd->device;
++   const struct tu_physical_device *phys_dev = dev->physical_device;
++
++   tu_init_hw_emit_static<CHIP>(cmd, cs);
+ 
+    if (FD_QUIRK(phys_dev->info, QCTDD09112208_cmdbuf_start_cs)) {
+       tu_cs_reserve(cs, 3 + 4);
