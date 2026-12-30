@@ -1,4 +1,4 @@
-Subject: tu: lazy single-layout dynamic tiling init + compact 5 KiB L1D-friendly TLS cache
+Subject: tu: lazy single-layout dynamic tiling init + hot 5.1 KiB L1D-friendly TLS cache
 SPDX-License-Identifier: MIT
 
 In dynamic rendering workloads (vkCmdBeginRendering ~200 times/frame in BotW),
@@ -9,15 +9,14 @@ later and only ever selects ONE of the two layouts (nearly always FULL).
 
 Defer dynamic framebuffer tiling initialization until tu_framebuffer_get_tiling_config()
 using a per-framebuffer initd_layout_mask (static VkFramebuffers still eagerly
-initialize both layouts with mask = 0x3, preserving thread-safety and keeping
-tu_framebuffer_init_tiling_config()'s PGO profile 100% intact).
+initialize both layouts with mask = 0x3, preserving thread-safety).
 
 For the single requested layout, use a compact 5.1 KiB thread_local 8x2-way
-(16-slot) cache that stores only { tile0, possible, vsc } (skipping unused
+(16-slot) cache storing only { tile0, possible, vsc } (skipping unused
 fdm_offset_vsc when !pass->has_fdm), keyed by a 32-byte zero-padding struct
-compared via direct scalar equality. This cuts cache footprint by 7.4x (5.1 KiB
-vs 39 KiB, fitting cleanly inside Cortex-X2/A710 64 KiB L1D) and cuts per-pass
-copy bandwidth by 4x (296 B vs 1184 B), while halving miss cost as well.
+compared via direct scalar equality. Keep the hot cache-hit lookup inline in
+.text.hot (no inverted unlikely() under -fsplit-machine-functions) and isolate
+the cold miss / FDM recomputation in __attribute__((cold, noinline)).
 
 Author: Turnip A730
 ---
@@ -75,7 +74,7 @@ diff --git a/src/freedreno/vulkan/tu_util.cc b/src/freedreno/vulkan/tu_util.cc
 index 1111111..2222222 100644
 --- a/src/freedreno/vulkan/tu_util.cc
 +++ b/src/freedreno/vulkan/tu_util.cc
-@@ -543,8 +543,138 @@ tu_framebuffer_init_tiling_config(struct tu_framebuffer *fb,
+@@ -543,8 +543,144 @@ tu_framebuffer_init_tiling_config(struct tu_framebuffer *fb,
     }
  
     fb->initd_divisor = 1;
@@ -138,13 +137,50 @@ index 1111111..2222222 100644
 +          a->min_cpp == b->min_cpp;
 +}
 +
-+static void ATTRIBUTE_NOINLINE
++static void __attribute__((cold, noinline))
++tu_framebuffer_init_single_layout_miss(struct tu_framebuffer *fb,
++                                       const struct tu_device *device,
++                                       const struct tu_render_pass *pass,
++                                       int gmem_layout,
++                                       struct tu_tiling_cache_set *set,
++                                       const struct tu_tiling_cache_key *key)
++{
++   struct tu_tiling_config *tiling = &fb->tiling[gmem_layout];
++   tu_tiling_config_update_tile_layout(fb, device, pass,
++                                       static_cast<enum tu_gmem_layout>(gmem_layout));
++   if (tiling->possible) {
++      struct tu_vsc_config *vsc = &tiling->vsc;
++      tu_tiling_config_update_pipe_layout(vsc, device, pass->has_fdm);
++      tu_tiling_config_update_pipes(vsc, device);
++      tu_tiling_config_update_binning(vsc, device);
++
++      if (unlikely(pass->has_fdm)) {
++         struct tu_vsc_config *fdm_offset_vsc = &tiling->fdm_offset_vsc;
++         fdm_offset_vsc->tile_count = (VkExtent2D) {
++            vsc->tile_count.width + 1, vsc->tile_count.height + 1
++         };
++         tu_tiling_config_update_pipe_layout(fdm_offset_vsc, device, true);
++         tu_tiling_config_update_pipes(fdm_offset_vsc, device);
++         tu_tiling_config_update_binning(fdm_offset_vsc, device);
++      }
++   }
++
++   if (likely(set != NULL)) {
++      const unsigned victim = (set->lru ^ 1u) & 1u;
++      set->ways[victim].key = *key;
++      set->ways[victim].val.tile0 = tiling->tile0;
++      set->ways[victim].val.possible = tiling->possible;
++      set->ways[victim].val.vsc = tiling->vsc;
++      set->lru = static_cast<uint8_t>(victim);
++   }
++}
++
++static inline void
 +tu_framebuffer_init_single_layout(struct tu_framebuffer *fb,
 +                                  const struct tu_device *device,
 +                                  const struct tu_render_pass *pass,
 +                                  int gmem_layout)
 +{
-+   struct tu_tiling_config *tiling = &fb->tiling[gmem_layout];
 +   const bool cacheable =
 +      !pass->has_fdm &&
 +      fb->max_tile_w_constraint == ~0u &&
@@ -162,6 +198,7 @@ index 1111111..2222222 100644
 +      };
 +
 +      struct tu_tiling_cache_set *set = &tls_tiling_cache[tu_tiling_cache_hash(&key) & 7u];
++      struct tu_tiling_config *tiling = &fb->tiling[gmem_layout];
 +      for (unsigned w = 0; w < 2; w++) {
 +         if (tu_tiling_key_eq(&set->ways[w].key, &key)) {
 +            tiling->tile0 = set->ways[w].val.tile0;
@@ -172,53 +209,21 @@ index 1111111..2222222 100644
 +         }
 +      }
 +
-+      tu_tiling_config_update_tile_layout(fb, device, pass,
-+                                          static_cast<enum tu_gmem_layout>(gmem_layout));
-+      if (tiling->possible) {
-+         struct tu_vsc_config *vsc = &tiling->vsc;
-+         tu_tiling_config_update_pipe_layout(vsc, device, false);
-+         tu_tiling_config_update_pipes(vsc, device);
-+         tu_tiling_config_update_binning(vsc, device);
-+      }
-+
-+      const unsigned victim = (set->lru ^ 1u) & 1u;
-+      set->ways[victim].key = key;
-+      set->ways[victim].val.tile0 = tiling->tile0;
-+      set->ways[victim].val.possible = tiling->possible;
-+      set->ways[victim].val.vsc = tiling->vsc;
-+      set->lru = static_cast<uint8_t>(victim);
++      tu_framebuffer_init_single_layout_miss(fb, device, pass, gmem_layout, set, &key);
 +      return;
 +   }
 +
-+   tu_tiling_config_update_tile_layout(fb, device, pass,
-+                                       static_cast<enum tu_gmem_layout>(gmem_layout));
-+   if (!tiling->possible)
-+      return;
-+
-+   struct tu_vsc_config *vsc = &tiling->vsc;
-+   tu_tiling_config_update_pipe_layout(vsc, device, pass->has_fdm);
-+   tu_tiling_config_update_pipes(vsc, device);
-+   tu_tiling_config_update_binning(vsc, device);
-+
-+   if (pass->has_fdm) {
-+      struct tu_vsc_config *fdm_offset_vsc = &tiling->fdm_offset_vsc;
-+      fdm_offset_vsc->tile_count = (VkExtent2D) {
-+         vsc->tile_count.width + 1, vsc->tile_count.height + 1
-+      };
-+      tu_tiling_config_update_pipe_layout(fdm_offset_vsc, device, true);
-+      tu_tiling_config_update_pipes(fdm_offset_vsc, device);
-+      tu_tiling_config_update_binning(fdm_offset_vsc, device);
-+   }
++   tu_framebuffer_init_single_layout_miss(fb, device, pass, gmem_layout, NULL, NULL);
 +}
 +
  const struct tu_tiling_config *
  tu_framebuffer_get_tiling_config(struct tu_framebuffer *fb,
                                   const struct tu_device *device,
-@@ -555,6 +655,13 @@ tu_framebuffer_get_tiling_config(struct tu_framebuffer *fb,
+@@ -555,6 +668,13 @@ tu_framebuffer_get_tiling_config(struct tu_framebuffer *fb,
     assert(divisor == 1 || !pass->has_fdm); /* For FDM, it's expected that FDM alone will be sufficient to
                                                appropriately size the tiles for the framebuffer.*/
  
-+   if (unlikely(!(fb->initd_layout_mask & (1u << gmem_layout)))) {
++   if (!(fb->initd_layout_mask & (1u << gmem_layout))) {
 +      tu_framebuffer_init_single_layout(fb, device, pass, gmem_layout);
 +      fb->initd_layout_mask |= static_cast<uint8_t>(1u << gmem_layout);
 +      if (fb->initd_divisor == 0)

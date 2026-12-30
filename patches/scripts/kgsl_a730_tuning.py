@@ -1,7 +1,7 @@
 from mesa_edit import replace
 
-# 1. Lock-free 64-bit atomic userspace retired timestamp cache + Universal Adaptive
-#    Budget-Normalized Predictive KGSL Power Governor (TU_A730_PWR_CONSTRAINT=auto|2|1|0,
+# 1. Lock-free 64-bit atomic userspace retired timestamp cache + Zero-Spike, CPU-Stall-Proof,
+#    Thermal-Aware Universal Adaptive KGSL Power Governor (TU_A730_PWR_CONSTRAINT=auto|2|1|0,
 #    default auto), game priority (5), VK context type, runtime PWR_PERC probe, and safe fallback.
 replace(
     'src/freedreno/vulkan/tu_knl_kgsl.cc',
@@ -33,9 +33,13 @@ kgsl_submitqueue_close(struct tu_device *dev, struct tu_queue *queue)
    safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_DESTROY, &req);
 }''',
     '''/* TU_A730_PWR_CONSTRAINT:
- *   "auto" (default):       universal budget-normalized predictive governor
- *                           (anti-sawtooth context baseline + runtime PWR_PERC probe
- *                           on newer kernels or targeted spike CMDBATCH boost on SM8475/older)
+ *   "auto" (default):       zero-spike, CPU-stall-proof, thermal-aware adaptive governor
+ *                           - anti-sawtooth context PWR_CONSTRAINT baseline (=2)
+ *                           - 90-frame startup & post-load quiet window (eliminates 7W boot/prewarm spikes)
+ *                           - triggers ONLY on sustained >=3-frame pure-GPU overload (prev_unretired or
+ *                             blocking KGSL fence wait >=30% of frame budget), never on CPU/IO hitches
+ *                           - thermal-fight backoff if sustained boost cannot clear GPU backlog
+ *                           - runtime PWR_PERC probe for smooth 55/72/85% floors on newer kernels
  *   "2" or "ctx":           context PWR_CONSTRAINT only (no per-batch DCVS hold)
  *   "1" or "full":          context + cmdbatch PWR_CONSTRAINT (legacy v1.0.60 behavior)
  *   "0" or "off":           both disabled (pure KGSL DCVS)
@@ -165,9 +169,6 @@ kgsl_pwr_set_perc(int fd, uint32_t ctx_id, uint32_t perc)
 struct kgsl_pwr_governor {
    std::atomic_flag busy = ATOMIC_FLAG_INIT;
    std::atomic<uint32_t> tracked_ctx { UINT32_MAX };
-   std::atomic<uint32_t> cur_frame_submits { 0u };
-   std::atomic<uint32_t> prev_frame_end_ts { 0u };
-   std::atomic<uint64_t> first_submit_ns { 0ull };
    std::atomic<uint64_t> frame_wait_ns { 0ull };
 
    uint64_t last_present_ns = 0ull;
@@ -175,9 +176,14 @@ struct kgsl_pwr_governor {
    uint32_t dt_count = 0u;
    uint32_t dt_idx = 0u;
    uint64_t budget_ns = 33333333ull;
-   uint32_t ema_load = 50u;
+   uint32_t prev_frame_end_ts = 0u;
    uint32_t active_tier = 0u;
+   uint32_t warmup_frames = 90u;
+   uint32_t overload_streak = 0u;
    uint32_t calm_streak = 0u;
+   uint32_t boost_frames = 0u;
+   uint32_t boost_stuck_frames = 0u;
+   uint32_t thermal_backoff = 0u;
    bool has_prev_frame = false;
 };
 
@@ -205,56 +211,36 @@ static void ATTRIBUTE_NOINLINE
 kgsl_pwr_gov_reset(uint32_t ctx_id)
 {
    g_kgsl_pwr_gov.tracked_ctx.store(ctx_id, std::memory_order_relaxed);
-   g_kgsl_pwr_gov.cur_frame_submits.store(0u, std::memory_order_relaxed);
-   g_kgsl_pwr_gov.prev_frame_end_ts.store(0u, std::memory_order_relaxed);
-   g_kgsl_pwr_gov.first_submit_ns.store(0ull, std::memory_order_relaxed);
    g_kgsl_pwr_gov.frame_wait_ns.store(0ull, std::memory_order_relaxed);
    g_kgsl_pwr_gov.last_present_ns = 0ull;
    g_kgsl_pwr_gov.dt_count = 0u;
    g_kgsl_pwr_gov.dt_idx = 0u;
    g_kgsl_pwr_gov.budget_ns = 33333333ull;
-   g_kgsl_pwr_gov.ema_load = 50u;
+   g_kgsl_pwr_gov.prev_frame_end_ts = 0u;
    g_kgsl_pwr_gov.active_tier = 0u;
+   g_kgsl_pwr_gov.warmup_frames = 90u;
+   g_kgsl_pwr_gov.overload_streak = 0u;
    g_kgsl_pwr_gov.calm_streak = 0u;
+   g_kgsl_pwr_gov.boost_frames = 0u;
+   g_kgsl_pwr_gov.boost_stuck_frames = 0u;
+   g_kgsl_pwr_gov.thermal_backoff = 0u;
    g_kgsl_pwr_gov.has_prev_frame = false;
 }
 
-static void ATTRIBUTE_NOINLINE
-kgsl_pwr_note_submit(uint32_t ctx_id, uint32_t ts)
+static inline void
+kgsl_pwr_release_boost(int fd, uint32_t ctx_id)
 {
-   (void)ts;
-   if (g_kgsl_pwr_mode.load(std::memory_order_relaxed) != KGSL_PWR_MODE_AUTO)
-      return;
-   if (ctx_id != g_kgsl_pwr_gov.tracked_ctx.load(std::memory_order_relaxed))
-      return;
-
-   const uint32_t submits =
-      g_kgsl_pwr_gov.cur_frame_submits.fetch_add(1u, std::memory_order_relaxed) + 1u;
-
-   /* Record frame's first submit wall-clock time (once per frame, ~30-120 Hz)
-    * so GPU frame-time projection is invariant to CPU recording speed.
-    */
-   if (submits == 1u) {
-      g_kgsl_pwr_gov.first_submit_ns.store(kgsl_monotonic_ns(),
-                                           std::memory_order_relaxed);
-      return;
+   if (g_kgsl_pwr_gov.active_tier != 0u) {
+      if (g_kgsl_pwr_cap.load(std::memory_order_relaxed) == KGSL_PWR_CAP_PERC)
+         kgsl_pwr_set_perc(fd, ctx_id, 0u);
+      g_kgsl_pwr_gov.active_tier = 0u;
    }
-
-   /* Fast leading spike detector (zero ioctl): if we are already deep into
-    * recording the current frame and the cached retired timestamp still trails
-    * the previous frame's end timestamp, arm batch boost immediately.
-    */
-   if (submits == 8u &&
-       g_kgsl_pwr_batch_flag.load(std::memory_order_relaxed) == 0u) {
-      const uint32_t prev_end =
-         g_kgsl_pwr_gov.prev_frame_end_ts.load(std::memory_order_relaxed);
-      uint32_t retired = 0u;
-      if (prev_end != 0u && kgsl_retired_cache_peek(ctx_id, &retired) &&
-          !kgsl_ts_ge(retired, prev_end)) {
-         g_kgsl_pwr_batch_flag.store(KGSL_CMDBATCH_PWR_CONSTRAINT,
-                                     std::memory_order_relaxed);
-      }
-   }
+   if (g_kgsl_pwr_batch_flag.load(std::memory_order_relaxed) != 0u)
+      g_kgsl_pwr_batch_flag.store(0u, std::memory_order_relaxed);
+   g_kgsl_pwr_gov.boost_frames = 0u;
+   g_kgsl_pwr_gov.boost_stuck_frames = 0u;
+   g_kgsl_pwr_gov.calm_streak = 0u;
+   g_kgsl_pwr_gov.overload_streak = 0u;
 }
 
 static void ATTRIBUTE_NOINLINE
@@ -289,7 +275,7 @@ kgsl_pwr_note_present(struct tu_device *device, struct tu_queue *queue, uint32_t
    if (prev_ctx != ctx_id) {
       kgsl_pwr_gov_reset(ctx_id);
       g_kgsl_pwr_gov.last_present_ns = now_ns;
-      g_kgsl_pwr_gov.prev_frame_end_ts.store(frame_end_ts, std::memory_order_relaxed);
+      g_kgsl_pwr_gov.prev_frame_end_ts = frame_end_ts;
       g_kgsl_pwr_gov.has_prev_frame = true;
       g_kgsl_pwr_gov.busy.clear(std::memory_order_release);
       return;
@@ -305,25 +291,36 @@ kgsl_pwr_note_present(struct tu_device *device, struct tu_queue *queue, uint32_t
    }
 
    g_kgsl_pwr_gov.last_present_ns = now_ns;
-   const uint32_t submits =
-      g_kgsl_pwr_gov.cur_frame_submits.exchange(0u, std::memory_order_relaxed);
-   const uint64_t first_sub_ns =
-      g_kgsl_pwr_gov.first_submit_ns.exchange(0ull, std::memory_order_relaxed);
    const uint64_t wait_ns =
       g_kgsl_pwr_gov.frame_wait_ns.exchange(0ull, std::memory_order_relaxed);
-   const uint32_t prev_end_ts =
-      g_kgsl_pwr_gov.prev_frame_end_ts.exchange(frame_end_ts, std::memory_order_relaxed);
+   const uint32_t prev_end_ts = g_kgsl_pwr_gov.prev_frame_end_ts;
+   g_kgsl_pwr_gov.prev_frame_end_ts = frame_end_ts;
 
-   /* Pause / loading screen gap (> 150 ms): drop cleanly back to calm baseline. */
+   /* Refresh retired timestamp once per frame (populates lock-free retired cache
+    * for wait_timestamp_safe / kgsl_poll_timestamp at virtually zero cost).
+    */
+   struct kgsl_cmdstream_readtimestamp_ctxtid read = {
+      .context_id = ctx_id,
+      .type = KGSL_TIMESTAMP_RETIRED,
+   };
+   bool have_retired = false;
+   uint32_t retired_ts = 0u;
+   if (safe_ioctl(device->fd, IOCTL_KGSL_CMDSTREAM_READTIMESTAMP_CTXTID, &read) == 0) {
+      retired_ts = read.timestamp;
+      kgsl_retired_cache_update(ctx_id, retired_ts);
+      have_retired = true;
+   } else {
+      have_retired = kgsl_retired_cache_peek(ctx_id, &retired_ts);
+   }
+
+   /* Pause / loading screen gap (> 150 ms): release any boost immediately and
+    * arm a 90-frame quiet window so shader prewarm / save-load streaming never
+    * stacks max GPU clocks on top of heavy CPU loading (prevents 7W startup spikes).
+    */
    if (dt_ns > 150000000ull) {
-      g_kgsl_pwr_gov.ema_load = 45u;
-      g_kgsl_pwr_gov.calm_streak = 0u;
-      if (g_kgsl_pwr_gov.active_tier != 0u) {
-         if (g_kgsl_pwr_cap.load(std::memory_order_relaxed) == KGSL_PWR_CAP_PERC)
-            kgsl_pwr_set_perc(device->fd, ctx_id, 0u);
-         g_kgsl_pwr_gov.active_tier = 0u;
-         g_kgsl_pwr_batch_flag.store(0u, std::memory_order_relaxed);
-      }
+      kgsl_pwr_release_boost(device->fd, ctx_id);
+      g_kgsl_pwr_gov.warmup_frames = 90u;
+      g_kgsl_pwr_gov.thermal_backoff = 0u;
       g_kgsl_pwr_gov.has_prev_frame = true;
       g_kgsl_pwr_gov.busy.clear(std::memory_order_release);
       return;
@@ -346,166 +343,124 @@ kgsl_pwr_note_present(struct tu_device *device, struct tu_queue *queue, uint32_t
          kgsl_pwr_median_dt(g_kgsl_pwr_gov.dt_ring, g_kgsl_pwr_gov.dt_count);
    }
 
-   /* Refresh retired timestamp once per frame (also populates retired cache). */
-   struct kgsl_cmdstream_readtimestamp_ctxtid read = {
-      .context_id = ctx_id,
-      .type = KGSL_TIMESTAMP_RETIRED,
-   };
-   bool have_retired = false;
-   uint32_t retired_ts = 0u;
-   if (safe_ioctl(device->fd, IOCTL_KGSL_CMDSTREAM_READTIMESTAMP_CTXTID, &read) == 0) {
-      retired_ts = read.timestamp;
-      kgsl_retired_cache_update(ctx_id, retired_ts);
-      have_retired = true;
-   } else {
-      have_retired = kgsl_retired_cache_peek(ctx_id, &retired_ts);
+   /* Quiet startup / post-load window: stay strictly on calm =2 baseline. */
+   if (g_kgsl_pwr_gov.warmup_frames > 0u) {
+      g_kgsl_pwr_gov.warmup_frames--;
+      g_kgsl_pwr_gov.has_prev_frame = true;
+      g_kgsl_pwr_gov.busy.clear(std::memory_order_release);
+      return;
    }
 
+   /* Thermal-fight backoff window: stay on calm =2 while SoC cools / settles. */
+   if (g_kgsl_pwr_gov.thermal_backoff > 0u) {
+      g_kgsl_pwr_gov.thermal_backoff--;
+      g_kgsl_pwr_gov.has_prev_frame = true;
+      g_kgsl_pwr_gov.busy.clear(std::memory_order_release);
+      return;
+   }
+
+   /* Pure-GPU overload detection (100% immune to CPU / IO / prewarm stalls):
+    * Only two signals genuinely prove the GPU itself cannot make the frame budget:
+    *   1. prev_unretired: GPU still hasn't retired the PREVIOUS frame's end TS
+    *      (when real new GPU work was submitted: frame_end_ts != prev_end_ts).
+    *   2. wait_pct >= 30: CPU actually slept inside KGSL WAITTIMESTAMP for >= 30%
+    *      of the frame budget waiting on GPU fences.
+    */
    const uint64_t budget_ns = g_kgsl_pwr_gov.budget_ns;
-   uint32_t load_pct = 0u;
-   bool prev_unretired = false;
+   const bool had_new_work = !g_kgsl_pwr_gov.has_prev_frame || (frame_end_ts != prev_end_ts);
+   const bool prev_unretired =
+      have_retired && g_kgsl_pwr_gov.has_prev_frame && had_new_work &&
+      prev_end_ts != 0u && !kgsl_ts_ge(retired_ts, prev_end_ts);
+   const uint32_t wait_pct =
+      (wait_ns > 0ull && budget_ns > 0ull)
+         ? static_cast<uint32_t>(MIN2((wait_ns * 100ull) / budget_ns, 100ull))
+         : 0u;
 
-   if (have_retired) {
-      if (g_kgsl_pwr_gov.has_prev_frame && prev_end_ts != 0u &&
-          !kgsl_ts_ge(retired_ts, prev_end_ts)) {
-         prev_unretired = true;
-         load_pct = 100u;
-      }
+   const bool gpu_overloaded = prev_unretired || (had_new_work && wait_pct >= 30u);
+   const bool gpu_calm = !prev_unretired && wait_pct < 12u;
 
-      /* Physics-based GPU frame-time projection:
-       *   done submits retired in rec_span_ns => est_gpu_ns = rec_span_ns * submits / done
-       * Normalized by budget_ns, this is invariant to CPU recording speed (fast CPUs
-       * like SD 8 Gen 3 / 8 Elite won't falsely trigger boost just because they record fast).
-       */
-      if (submits >= 4u && first_sub_ns != 0ull && now_ns > first_sub_ns && budget_ns > 0ull) {
-         const uint64_t rec_span_ns = now_ns - first_sub_ns;
-         int32_t pending = static_cast<int32_t>(frame_end_ts - retired_ts);
-         if (pending < 0)
-            pending = 0;
-         if (static_cast<uint32_t>(pending) <= submits) {
-            const uint32_t done = submits - static_cast<uint32_t>(pending);
-            if (done >= 2u) {
-               const uint64_t est_gpu_ns = (rec_span_ns * submits) / done;
-               const uint32_t est_load =
-                  static_cast<uint32_t>(MIN2((est_gpu_ns * 100ull) / budget_ns, 130ull));
-               if (est_load > load_pct)
-                  load_pct = est_load;
-            } else if (rec_span_ns > budget_ns / 4ull) {
-               /* GPU retired < 2 chunks over > 25% of frame budget: heavily loaded. */
-               if (load_pct < 92u)
-                  load_pct = 92u;
-            }
-         } else {
-            /* Pending exceeds entire current frame's submit count: > 1 frame backlog. */
-            if (load_pct < 105u)
-               load_pct = 105u;
-         }
-      }
-   }
-
-   if (wait_ns > 0ull && budget_ns > 0ull) {
-      const uint32_t wait_pct =
-         static_cast<uint32_t>(MIN2((wait_ns * 100ull) / budget_ns, 100ull));
-      if (wait_pct >= 20u) {
-         const uint32_t stall_load = MIN2(55u + wait_pct, 120u);
-         if (stall_load > load_pct)
-            load_pct = stall_load;
-      }
-   }
-
-   if (dt_ns > (budget_ns * 118ull) / 100ull && submits > 0u) {
-      if (load_pct < 90u)
-         load_pct = 90u;
-   }
-
-   /* Fast-attack / slow-decay integer EMA to absorb noise without lagging spikes. */
-   uint32_t ema = g_kgsl_pwr_gov.ema_load;
-   if (load_pct > ema)
-      ema = (ema + load_pct * 3u) / 4u;
-   else
-      ema = (ema * 7u + load_pct) / 8u;
-   g_kgsl_pwr_gov.ema_load = ema;
    g_kgsl_pwr_gov.has_prev_frame = true;
 
    const uint32_t cap = g_kgsl_pwr_cap.load(std::memory_order_relaxed);
-   if (cap == KGSL_PWR_CAP_PERC) {
-      /* Newer Qualcomm kernels (SD 8 Gen 3 / 8 Elite): smooth multi-tier % floor. */
-      uint32_t desired_tier = 0u;
-      if (prev_unretired || ema >= 84u)
-         desired_tier = 88u;
-      else if (ema >= 68u)
-         desired_tier = 72u;
-      else if (ema >= 48u)
-         desired_tier = 55u;
+   if (gpu_overloaded) {
+      g_kgsl_pwr_gov.calm_streak = 0u;
+      if (g_kgsl_pwr_gov.overload_streak < 100u)
+         g_kgsl_pwr_gov.overload_streak++;
 
-      if (desired_tier > g_kgsl_pwr_gov.active_tier) {
-         g_kgsl_pwr_gov.calm_streak = 0u;
-         if (kgsl_pwr_set_perc(device->fd, ctx_id, desired_tier) == 0) {
-            g_kgsl_pwr_gov.active_tier = desired_tier;
-            g_kgsl_pwr_batch_flag.store(KGSL_CMDBATCH_PWR_CONSTRAINT,
-                                        std::memory_order_relaxed);
-         } else {
-            g_kgsl_pwr_cap.store(KGSL_PWR_CAP_BATCH, std::memory_order_relaxed);
-            g_kgsl_pwr_gov.active_tier = 1u;
-            g_kgsl_pwr_batch_flag.store(KGSL_CMDBATCH_PWR_CONSTRAINT,
-                                        std::memory_order_relaxed);
+      if (g_kgsl_pwr_gov.active_tier != 0u) {
+         g_kgsl_pwr_gov.boost_frames++;
+         g_kgsl_pwr_gov.boost_stuck_frames++;
+
+         /* Thermal-fight guard: if boost has been active for >= 90 frames (~3s at 30fps)
+          * and GPU is STILL overloaded on most frames (thermal ceiling reached), stop
+          * fighting DCVS and drop to calm =2 for 90 frames instead of burning extra heat.
+          */
+         if (g_kgsl_pwr_gov.boost_frames >= 90u && g_kgsl_pwr_gov.boost_stuck_frames >= 60u) {
+            kgsl_pwr_release_boost(device->fd, ctx_id);
+            g_kgsl_pwr_gov.thermal_backoff = 90u;
+            g_kgsl_pwr_gov.busy.clear(std::memory_order_release);
+            return;
          }
-      } else if (desired_tier < g_kgsl_pwr_gov.active_tier) {
-         const uint32_t down_margin = (g_kgsl_pwr_gov.active_tier >= 80u) ? 76u :
-                                      (g_kgsl_pwr_gov.active_tier >= 65u) ? 60u : 40u;
-         if (!prev_unretired && ema <= down_margin) {
-            g_kgsl_pwr_gov.calm_streak++;
-            if (g_kgsl_pwr_gov.calm_streak >= 24u) {
-               g_kgsl_pwr_gov.calm_streak = 0u;
-               if (kgsl_pwr_set_perc(device->fd, ctx_id, desired_tier) == 0) {
-                  g_kgsl_pwr_gov.active_tier = desired_tier;
-                  g_kgsl_pwr_batch_flag.store(
-                     desired_tier ? KGSL_CMDBATCH_PWR_CONSTRAINT : 0u,
-                     std::memory_order_relaxed);
+
+         /* On newer PWR_PERC kernels, step smoothly 55% -> 72% -> 85% if still overloaded. */
+         if (cap == KGSL_PWR_CAP_PERC && g_kgsl_pwr_gov.overload_streak >= 6u) {
+            const uint32_t next_tier =
+               (g_kgsl_pwr_gov.active_tier < 72u) ? 72u :
+               (g_kgsl_pwr_gov.active_tier < 85u) ? 85u : g_kgsl_pwr_gov.active_tier;
+            if (next_tier != g_kgsl_pwr_gov.active_tier) {
+               g_kgsl_pwr_gov.overload_streak = 0u;
+               if (kgsl_pwr_set_perc(device->fd, ctx_id, next_tier) == 0) {
+                  g_kgsl_pwr_gov.active_tier = next_tier;
                } else {
                   g_kgsl_pwr_cap.store(KGSL_PWR_CAP_BATCH, std::memory_order_relaxed);
-                  g_kgsl_pwr_gov.active_tier = 0u;
-                  g_kgsl_pwr_batch_flag.store(0u, std::memory_order_relaxed);
+                  g_kgsl_pwr_gov.active_tier = 1u;
                }
             }
-         } else {
-            g_kgsl_pwr_gov.calm_streak = 0u;
          }
-      } else if (desired_tier == 0u &&
-                 g_kgsl_pwr_batch_flag.load(std::memory_order_relaxed) != 0u) {
-         if (!prev_unretired && ema <= 68u) {
-            g_kgsl_pwr_gov.calm_streak++;
-            if (g_kgsl_pwr_gov.calm_streak >= 20u) {
-               g_kgsl_pwr_gov.calm_streak = 0u;
-               g_kgsl_pwr_batch_flag.store(0u, std::memory_order_relaxed);
+      } else if (g_kgsl_pwr_gov.overload_streak >= 3u) {
+         /* Require 3 consecutive overloaded frames: ignores 1-frame autosave/cut spikes. */
+         g_kgsl_pwr_gov.overload_streak = 0u;
+         g_kgsl_pwr_gov.boost_frames = 1u;
+         g_kgsl_pwr_gov.boost_stuck_frames = 1u;
+         if (cap == KGSL_PWR_CAP_PERC) {
+            const uint32_t start_tier = prev_unretired ? 72u : 55u;
+            if (kgsl_pwr_set_perc(device->fd, ctx_id, start_tier) == 0) {
+               g_kgsl_pwr_gov.active_tier = start_tier;
+               g_kgsl_pwr_batch_flag.store(KGSL_CMDBATCH_PWR_CONSTRAINT,
+                                           std::memory_order_relaxed);
+            } else {
+               g_kgsl_pwr_cap.store(KGSL_PWR_CAP_BATCH, std::memory_order_relaxed);
+               g_kgsl_pwr_gov.active_tier = 1u;
+               g_kgsl_pwr_batch_flag.store(KGSL_CMDBATCH_PWR_CONSTRAINT,
+                                           std::memory_order_relaxed);
             }
          } else {
-            g_kgsl_pwr_gov.calm_streak = 0u;
-         }
-      } else {
-         g_kgsl_pwr_gov.calm_streak = 0u;
-      }
-   } else {
-      /* SM8475 / SD 8+ Gen 1 / 7+ Gen 2 / 8 Gen 2 / restricted vendor kernels:
-       * hold calm context-only baseline (zero DCVS sawtooth), boost via per-batch
-       * KGSL_CMDBATCH_PWR_CONSTRAINT only on real heavy spikes, never force PWR_MAX.
-       */
-      if (prev_unretired || ema >= 84u) {
-         g_kgsl_pwr_gov.calm_streak = 0u;
-         if (g_kgsl_pwr_gov.active_tier == 0u ||
-             g_kgsl_pwr_batch_flag.load(std::memory_order_relaxed) == 0u) {
             g_kgsl_pwr_gov.active_tier = 1u;
             g_kgsl_pwr_batch_flag.store(KGSL_CMDBATCH_PWR_CONSTRAINT,
                                         std::memory_order_relaxed);
          }
-      } else if (g_kgsl_pwr_gov.active_tier != 0u ||
-                 g_kgsl_pwr_batch_flag.load(std::memory_order_relaxed) != 0u) {
-         if (ema <= 68u) {
+      }
+   } else {
+      g_kgsl_pwr_gov.overload_streak = 0u;
+      if (g_kgsl_pwr_gov.active_tier != 0u) {
+         g_kgsl_pwr_gov.boost_frames++;
+         if (gpu_calm) {
             g_kgsl_pwr_gov.calm_streak++;
-            if (g_kgsl_pwr_gov.calm_streak >= 20u) {
-               g_kgsl_pwr_gov.calm_streak = 0u;
-               g_kgsl_pwr_gov.active_tier = 0u;
-               g_kgsl_pwr_batch_flag.store(0u, std::memory_order_relaxed);
+            if (g_kgsl_pwr_gov.calm_streak >= 10u) {
+               if (cap == KGSL_PWR_CAP_PERC && g_kgsl_pwr_gov.active_tier > 55u) {
+                  /* Step down smoothly on PWR_PERC kernels: 85% -> 72% -> 55% -> NONE. */
+                  const uint32_t lower_tier = (g_kgsl_pwr_gov.active_tier > 72u) ? 72u : 55u;
+                  g_kgsl_pwr_gov.calm_streak = 0u;
+                  if (kgsl_pwr_set_perc(device->fd, ctx_id, lower_tier) == 0) {
+                     g_kgsl_pwr_gov.active_tier = lower_tier;
+                     g_kgsl_pwr_gov.boost_stuck_frames = 0u;
+                  } else {
+                     g_kgsl_pwr_cap.store(KGSL_PWR_CAP_BATCH, std::memory_order_relaxed);
+                     kgsl_pwr_release_boost(device->fd, ctx_id);
+                  }
+               } else {
+                  kgsl_pwr_release_boost(device->fd, ctx_id);
+               }
             }
          } else {
             g_kgsl_pwr_gov.calm_streak = 0u;
@@ -589,13 +544,10 @@ kgsl_submitqueue_close(struct tu_device *dev, struct tu_queue *queue)
 {
    const uint32_t ctx_id = queue->msm_queue_id;
    if (g_kgsl_pwr_gov.tracked_ctx.load(std::memory_order_relaxed) == ctx_id) {
-      if (g_kgsl_pwr_cap.load(std::memory_order_relaxed) == KGSL_PWR_CAP_PERC)
-         kgsl_pwr_set_perc(dev->physical_device->local_fd, ctx_id, 0u);
       while (g_kgsl_pwr_gov.busy.test_and_set(std::memory_order_acquire)) {}
+      kgsl_pwr_release_boost(dev->physical_device->local_fd, ctx_id);
       kgsl_pwr_gov_reset(UINT32_MAX);
       g_kgsl_pwr_gov.busy.clear(std::memory_order_release);
-      if (g_kgsl_pwr_mode.load(std::memory_order_relaxed) == KGSL_PWR_MODE_AUTO)
-         g_kgsl_pwr_batch_flag.store(0u, std::memory_order_relaxed);
    }
    kgsl_retired_cache_invalidate(ctx_id);
    struct kgsl_drawctxt_destroy req = {
@@ -605,10 +557,10 @@ kgsl_submitqueue_close(struct tu_device *dev, struct tu_queue *queue)
    safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_DESTROY, &req);
    kgsl_retired_cache_invalidate(ctx_id);
 }''',
-    'KGSL context: atomic 64-bit retired TS cache + universal adaptive Budget-Normalized Predictive PWR_CONSTRAINT governor (auto|2|1|0, default auto)',
+    'KGSL context: atomic 64-bit retired TS cache + zero-spike CPU-stall-proof thermal-aware adaptive PWR_CONSTRAINT=auto governor',
 )
 
-# 2. Check and update lock-free 64-bit retired timestamp cache in poll/wait paths + wait stall telemetry.
+# 2. Check and update lock-free 64-bit retired timestamp cache in poll/wait paths + zero-overhead blocking wait telemetry.
 replace(
     'src/freedreno/vulkan/tu_knl_kgsl.cc',
     '''static VkResult
@@ -674,20 +626,26 @@ wait_timestamp_safe(struct tu_device *device, unsigned int context_id, unsigned 
    if (kgsl_retired_cache_check(context_id, timestamp))
       return VK_SUCCESS;
 
+   if (abs_timeout_ns == 0ull)
+      return kgsl_poll_timestamp(device, context_id, timestamp);
+
    struct kgsl_device_waittimestamp_ctxtid wait = {
       .context_id = context_id,
       .timestamp = timestamp,
    };
 
-   const uint64_t wait_start_ns =
-      (g_kgsl_pwr_mode.load(std::memory_order_relaxed) == KGSL_PWR_MODE_AUTO)
-         ? kgsl_monotonic_ns()
-         : 0ull;
+   uint64_t wait_start_ns = 0ull;
 
    while (true) {
       int timeout_ms = get_relative_ms(abs_timeout_ns);
       if (timeout_ms == 0)
          return kgsl_poll_timestamp(device, context_id, timestamp);
+
+      if (wait_start_ns == 0ull &&
+          g_kgsl_pwr_mode.load(std::memory_order_relaxed) == KGSL_PWR_MODE_AUTO &&
+          context_id == g_kgsl_pwr_gov.tracked_ctx.load(std::memory_order_relaxed)) {
+         wait_start_ns = kgsl_monotonic_ns();
+      }
 
       wait.timeout = timeout_ms;
       int ret = ioctl(device->fd, IOCTL_KGSL_DEVICE_WAITTIMESTAMP_CTXTID, &wait);
@@ -696,7 +654,7 @@ wait_timestamp_safe(struct tu_device *device, unsigned int context_id, unsigned 
          kgsl_pwr_note_wait(context_id, wait_start_ns);
          return VK_SUCCESS;
       }''',
-    'Use lock-free 64-bit userspace retired timestamp cache and GPU wait-stall telemetry in poll/wait paths',
+    'Use lock-free 64-bit userspace retired timestamp cache and blocking-only GPU wait telemetry in poll/wait paths',
 )
 
 # 3. Hook Android WSI present fence export (kgsl_syncobj_export) as universal frame boundary.
@@ -707,7 +665,7 @@ replace(
     '''   case KGSL_SYNCOBJ_STATE_TS: {
       kgsl_pwr_note_present(device, s->queue, s->timestamp);
       int fd = kgsl_syncobj_ts_to_fd(s);''',
-    'Hook kgsl_syncobj_export(STATE_TS) for universal frame-budget & GPU load tracking',
+    'Hook kgsl_syncobj_export(STATE_TS) for universal frame-budget & pure-GPU overload tracking',
 )
 
 # 4. Zero-alloc thread-local submit slot in kgsl_submit_create / kgsl_submit_finish.
@@ -801,7 +759,7 @@ kgsl_submit_finish(struct tu_device *device,
 )
 
 # 5. Set configurable KGSL_CMDBATCH_PWR_CONSTRAINT on GPU command batch submit
-#    and record submit in governor via noinline call (zero new CFG branches -> 100% PGO-safe).
+#    (100% branchless, zero extra calls or instructions in hot kgsl_queue_submit).
 replace(
     'src/freedreno/vulkan/tu_knl_kgsl.cc',
     '''      struct kgsl_gpu_command req = {
@@ -809,21 +767,5 @@ replace(
     '''      struct kgsl_gpu_command req = {
          .flags = KGSL_CMDBATCH_SUBMIT_IB_LIST |
                   g_kgsl_pwr_batch_flag.load(std::memory_order_relaxed),''',
-    'Set configurable KGSL_CMDBATCH_PWR_CONSTRAINT on GPU command batch submit (branchless, atomic)',
-)
-
-replace(
-    'src/freedreno/vulkan/tu_knl_kgsl.cc',
-    '''         result = vk_device_set_lost(&queue->device->vk, "submit failed: %s\\n", strerror(error));
-         goto fail_submit;
-      }
-      timestamp = req.timestamp;
-   } else {''',
-    '''         result = vk_device_set_lost(&queue->device->vk, "submit failed: %s\\n", strerror(error));
-         goto fail_submit;
-      }
-      timestamp = req.timestamp;
-      kgsl_pwr_note_submit(queue->msm_queue_id, timestamp);
-   } else {''',
-    'Notify adaptive KGSL power governor on submit (noinline call, zero CFG change in kgsl_queue_submit)',
+    'Set configurable KGSL_CMDBATCH_PWR_CONSTRAINT on GPU command batch submit (branchless, zero-overhead)',
 )

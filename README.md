@@ -1,6 +1,6 @@
 # Turnip A730
 
-👉 **[Download Latest Release — Turnip A730 v1.1.7](https://github.com/quickfid/Drivers/releases/latest)**
+👉 **[Download Latest Release — Turnip A730 v1.1.8](https://github.com/quickfid/Drivers/releases/latest)**
 
 <details open>
 <summary><b>🇷🇺 Русский</b></summary>
@@ -12,17 +12,17 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 - **100% честная графика (`FP32`):** никаких даунгрейдов точности, отключённых эффектов или спидхаков — нативная картинка во всей библиотеке Nintendo Switch, хоумбрю, DXVK и VKD3D.
 - **Заметно быстрее стоковых и сторонних сборок Turnip:** в реальных замерах на POCO F5 Pro обходит `Turnip_A6xx_A7xx_P1-Fix` по барьерам CPU (**`-64%`**), `part submits` (**`-54%`**), рендер-пассам (**`-26%`**), `vkQueueSubmit` (**`-33%`**, до **`0.60 мс`**) и времени GPU/кадра (**`-1.5…-2.2 мс`**).
 - **Чистый PGO (`1.12 млрд` счётчиков, 100% совпадение всех горячих функций):** свежий мульти-игровой профиль (*BotW* + *Super Mario Odyssey*) с исправленным `noinline`-хуком сброса профиля и строгим CI-гейтом — ускорение `vkQueueSubmit` (**`-10%` тактов CPU**) и рендер-пассов (**`-6%`**) без единого риска для картинки.
-- **Универсальный адаптивный гувернёр питания KGSL из коробки:** `TU_A730_PWR_CONSTRAINT=auto` включён по умолчанию — сам определяет целевой FPS и реальную проекцию времени GPU (`rec_span * submits / done`), держит спокойный контекстный базовый уровень против «пилы» DCVS и автоматически подстраивается под ядро (плавный процентный пол `PWR_PERC` на новых Snapdragon или точечный буст на пиках на SM8475/старших ядрах). Ручные режимы `2 | 1 | 0` сохранены.
+- **Универсальный адаптивный гувернёр питания KGSL без скачков на старте:** `TU_A730_PWR_CONSTRAINT=auto` включён по умолчанию — 90 кадров тишины после запуска/загрузки (убирает 7 Вт пики при преварме), срабатывание только при устойчивой ≥3-кадровой перегрузке самого GPU, анти-троттлинг backoff, ноль оверхеда в `kgsl_queue_submit` и авто-проб `PWR_PERC` на новых ядрах. Ручные режимы `2 | 1 | 0` сохранены.
 - **Проверенная выносливость в долгих сессиях:** в 20-минутном стресс-тесте *BotW* (в чехле, с включённым Wi-Fi и сотовой сетью) драйвер показал **`4.27 Вт`**, пик SoC **`74 °C`**, стабильные **`30.21 FPS`** в нагруженных сценах и **0 утечек ОЗУ** (`1700 → 2250 MiB`).
 
 ### Выбор файла и совместимость
 
 | Файл | LTO | PGO | Для каких устройств и задач |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.7.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(PGO: BotW + Mario, горячие функции 100%)* |
-| **`Turnip-A730-v1.1.7-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.7-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
-| **`Turnip-A730-v1.1.7-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
+| **`Turnip-A730-v1.1.8.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(PGO: BotW + Mario, горячие функции 100%)* |
+| **`Turnip-A730-v1.1.8-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.8-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
+| **`Turnip-A730-v1.1.8-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
 > Не поддерживаются: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(нет `ARMv8.5-A`)* и **SD 8 Elite** *(Adreno 830)*.
 
@@ -55,7 +55,12 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 | **Полный цикл кадра (`p90`)** | `16.30–16.95 мс` | **`15.80 мс` (-0.50…1.15 мс)** |
 | **Среднее потребление / пик SoC** | — | **`3.28 Вт` / `64 °C`** *(0% троттлинга)* |
 
-### Что нового в `v1.1.7` («L1D Cache Polish & Physics-Accurate KGSL Governor» — 100% PGO)
+### Что нового в `v1.1.8` («Zero-Spike Thermal-Aware KGSL Governor & Hot L1I Tiling Cache» — 100% PGO)
+
+- **Адаптивный гувернёр `TU_A730_PWR_CONSTRAINT=auto` без скачков до 7 Вт (`tu_knl_kgsl.cc` — Turnip A730):** убраны CPU-зависимые триггеры, добавлено **90-кадровое окно тишины** при старте/после загрузок, буст включается только при **≥3 кадрах подряд** чистой GPU-перегрузки (`prev_unretired` или `WAITTIMESTAMP ≥ 30%`), добавлен **анти-троттлинг backoff** (не борется впустую с термальным потолком SoC), полностью убран оверхед из `kgsl_queue_submit` и `clock_gettime` из `vkGetFenceStatus` (`timeout == 0`).
+- **Фикс `-fsplit-machine-functions` в `5.1 КБ` кэше тайлинга (`tu_util.cc` — Turnip A730):** убран инвертированный `unlikely()` на горячем пути `tu_framebuffer_get_tiling_config()`, а холодный промах/FDM вынесен в `__attribute__((cold, noinline))` — 296-байтовый хит остаётся целиком в `.text.hot` и L1 I-кэше.
+
+### Что было добавлено в `v1.1.7` («L1D Cache Polish» — 100% PGO)
 
 - **Ленивый 1-layout тайлинг + 5.1 КБ L1D-кэш (`tu_util.cc` / `tu_device.cc` — Turnip A730):** `tu_setup_dynamic_framebuffer()` больше не считает неиспользуемый второй `gmem_layout`, кэш уменьшен в **7.4×** (`39 КБ → 5.1 КБ`, 8×2-way, 32-байтовый ключ без `memcmp`), копирование сжато в **4×** (`1184 Б → 296 Б`, без `fdm_offset_vsc`), а PGO-профиль `tu_framebuffer_init_tiling_config` (`121.8M` счётчиков) полностью сохранён.
 - **Hot/Cold I-cache split для `tu_init_hw()` (`tu_cmd_buffer.cc` — Turnip A730):** холодный путь первичной записи вынесен в `cold/noinline`, горячий `memcpy` помещается в одну линию L1 I-кэша.
@@ -161,10 +166,10 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 | File | LTO | PGO | Best For |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.7.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh PGO: BotW + Mario, 100% hot-function match)* |
-| **`Turnip-A730-v1.1.7-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.7-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
-| **`Turnip-A730-v1.1.7-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
+| **`Turnip-A730-v1.1.8.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh PGO: BotW + Mario, 100% hot-function match)* |
+| **`Turnip-A730-v1.1.8-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.8-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
+| **`Turnip-A730-v1.1.8-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
 
 > Not supported: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(no `ARMv8.5-A`)* and **SD 8 Elite** *(Adreno 830)*.
 
@@ -197,7 +202,12 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 | **Full frame pipeline (`p90`)** | `16.30–16.95 ms` | **`15.80 ms` (-0.50–1.15 ms)** |
 | **Average power / peak SoC** | — | **`3.28 W` / `64 °C`** *(0% throttling)* |
 
-### What's New in `v1.1.7` ("L1D Cache Polish & Physics-Accurate KGSL Governor" — 100% PGO)
+### What's New in `v1.1.8` ("Zero-Spike Thermal-Aware KGSL Governor & Hot L1I Tiling Cache" — 100% PGO)
+
+- **Zero-Spike, CPU-Stall-Proof, Thermal-Aware `TU_A730_PWR_CONSTRAINT=auto` (`tu_knl_kgsl.cc` — Turnip A730):** Removes all CPU-skewed triggers (`dt_ns`, `rec_span`, hair-trigger `submits == 8`), adds a **90-frame startup & post-load quiet window** (eliminating 7W prewarm/loading spikes), escalates only on **≥ 3 consecutive frames** of pure GPU overload (`prev_unretired` or blocking `WAITTIMESTAMP ≥ 30%`), adds **thermal-fight backoff** when SoC hits thermal ceiling, removes all extra calls from hot `kgsl_queue_submit`, and skips `clock_gettime` on `vkGetFenceStatus` (`timeout == 0`).
+- **Fixed `-fsplit-machine-functions` Cold-Branch Trap in `5.1 KiB` Tiling Cache (`tu_util.cc` — Turnip A730):** Removes inverted `unlikely()` on the hot dynamic rendering lookup in `tu_framebuffer_get_tiling_config()` and isolates the cold miss/FDM recomputation in `__attribute__((cold, noinline))`, keeping the 296-byte cache hit hot in `.text.hot` and L1 I-cache.
+
+### Added in `v1.1.7` ("L1D Cache Polish" — 100% PGO)
 
 - **Lazy Single-Layout Dynamic Tiling + Compact 5.1 KiB L1D Cache (`tu_util.cc` / `tu_device.cc` — Turnip A730):** `tu_setup_dynamic_framebuffer()` no longer computes the unused second `gmem_layout`; shrinks the TLS cache by **7.4×** (`39 KiB → 5.1 KiB`, 8×2-way, 32-byte scalar key with zero `memcmp`), cuts per-pass copy bandwidth by **4×** (`1184 B → 296 B`, skipping unused `fdm_offset_vsc`), and keeps `tu_framebuffer_init_tiling_config()`'s `121.8M` PGO profile 100% intact.
 - **Hot/Cold L1 I-Cache Split for Pre-Baked `tu_init_hw()` (`tu_cmd_buffer.cc` — Turnip A730):** Moves the ~100-line first-time capture path into `__attribute__((cold, noinline))`, keeping the hot `memcpy` replay inside a single 64-byte I-cache line.
