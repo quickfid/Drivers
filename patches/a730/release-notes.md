@@ -9,18 +9,19 @@
 | `@NOLTO_ZIP@` | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
 | `@NOLTO_NOPGO_ZIP@` | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
-## Что нового в v@VERSION@ («Clean v1.1.5 KGSL Power + Profiler-Guided Hotpath Pack 0060–0062»)
+## Что нового в v@VERSION@ («Depth-Only Shadow Pass Optimization + VS/CS Register Pressure Scheduling»)
 
-- **Полный откат питания KGSL к чистой базе `v1.1.5` (`kgsl_a730_tuning.py` — Turnip A730):**
-  - Полностью удалён userspace-гувернёр `TU_A730_PWR_CONSTRAINT=auto` (`L3_PWR_MAX`, динамический `CMDBATCH`, `READTIMESTAMP` на present, `clock_gettime` в `wait_timestamp_safe`), который конфликтовал со встроенным `GPU clock floor (auto)` в Peanuts Native.
-  - По умолчанию снова работает чистый экономичный **`TU_A730_PWR_CONSTRAINT=2`** (только контекстный `KGSL_CONTEXT_PWR_CONSTRAINT`, ноль лишних ioctl, 100% совпадение PGO `kgsl_queue_submit`; ручные `=1` и `=0` сохранены).
-- **3 новых точечных CPU-ускорения по реальному профилю `profraw` BotW + Mario Odyssey (`0060–0062` — Turnip A730, 100% PGO-gate safe, 0 изменений в картинке):**
-  - **`0060` (`tu_descriptor_set.cc`):** ускорение **#1 (`write_ubo_descriptor`, 858 млн вызовов в BotW / 391 млн в Mario)** и **#4 (`write_combined_image_sampler_descriptor`, 180 млн / 103 млн)** самых горячих функций драйвера — вынос `switch(descriptorType)`, `count`, `stride` и инвариантных флагов из внутреннего цикла `tu_update_descriptor_sets()` и `tu_update_descriptor_set_with_template()`, прямые быстрые циклы для UBO и динамических `COMBINED_IMAGE_SAMPLER` + векторный `memset` вместо скалярных циклов зануления.
-  - **`0061` (`tu_cmd_buffer.h` / `tu_cmd_buffer.cc`):** ускорение **#7 (`tu6_emit_vs_params`, 85 млн вызовов в BotW / 44.6 млн в Mario)** — при смене пайплайна, когда оба вершинных шейдера не используют driver-param константы (`offset == 0`) и смещения VFD (`vertex_offset`, `first_instance`) не менялись, пропускается повторная аллокация `sub_cs` и повторный `CP_SET_DRAW_STATE(VS_PARAMS)`.
-  - **`0062` (`tu_pipeline.cc`):** lock-free 1 КБ `std::atomic<uint32_t>[256]` LUT-таблица для стандартных `VkFormat (< 256)` в `tu6_emit_vertex_input()` (`23.1 млн` вызовов в BotW / `13.6 млн` в Mario), убирающая десятки миллионов повторных обращений к `vk_format_to_pipe_format` / `tu6_format_vtx` / `fd6_vertex_format` / `util_format_is_pure_integer` / `util_format_description`.
-- **Сохранены все проверенные CPU/GPU победы `0055–0059` и свежий 3-игровой PGO (`BotW + Super Mario Odyssey + Luigi's Mansion 3`, `1.31 млрд` счётчиков):** рекордные `passes 2.01 мкс`, `part submits 18.39 мкс`, `vkQueueSubmit 0.60 мс (23.08 мкс)`, `barriers 0.21 мкс`, `0` устаревших горячих функций.
+- **Вырезание мёртвых varying'ов на Depth-Only / теневых проходах (`0063`, `tu_shader.cc` — Turnip A730, по идее замеров davdxpx):**
+  - В полных (не-library, не-XFB) пайплайнах без Fragment Shader (`empty_fs`) раньше `tu_link_shaders()` видел только 1 стадию и `nir_opt_varyings_bulk()` пропускал очистку — GPU продолжал тянуть из LPDDR5 нормали/UV/цвета и считать лишнюю математику, которую `empty_fs` выбрасывал.
+  - Теперь такие пайплайны линкуются с временным пустым `noop_fs` (после `ir3_nir_lower_io`), и штатный `nir_opt_varyings_bulk()` + `ir3_optimize_loop()` автоматически удаляют мёртвые выходы и питающие их расчёты/чтения вершин при 100% сохранении `POS/PSIZ/LAYER/VIEWPORT/CLIP/CULL/VRS`.
+  - Compile-time оптимизация: 0% нагрузки на CPU в рантайме, 0% риска по картинке и PGO-гейту.
+- **Снижение давления регистров в VS/CS (`0064`, `ir3_sched.c` — автор `davdxpx / peanuts-turnip`):**
+  - Планировщик `ir3_sched` отслеживает число живых регистров в блоке и при `>= 32` живых регистрах в вершинных и compute-шейдерах отдаёт приоритет инструкциям, освобождающим регистры → меньше спиллов `pvtmem` в LPDDR5 и выше occupancy (фрагментные шейдеры строго не затрагиваются).
+- **Сохранена вся чистая и рекордная база `v1.1.11`:** чистое питание `TU_A730_PWR_CONSTRAINT=2` из `v1.1.5` (`0%` конфликта с `GPU clock floor`), рекордные CPU-патчи `0055–0062` (`draws 0.44 мкс`, `pipelines 0.77 мкс`, `vkQueueSubmit 23.97 мкс`) и свежий 3-игровой PGO (`1.31 млрд` счётчиков).
 
-## Основные изменения серии v1.1 (включая v1.1.2–v1.1.9)
+## Основные изменения серии v1.1 (включая v1.1.2–v1.1.11)
+
+- **v1.1.11 («Clean v1.1.5 KGSL Power + Profiler-Guided Hotpath Pack 0060–0062» — Turnip A730):** полный откат KGSL к чистому `TU_A730_PWR_CONSTRAINT=2` + 3 CPU-ускорения по профилю `profraw` BotW/Mario (`0060` hoisted `tu_update_descriptor_sets` UBO/CIS + `memset`, `0061` zero-alloc `tu6_emit_vs_params` при смене пайплайна, `0062` 1 КБ lock-free LUT `VkFormat` в `tu6_emit_vertex_input` → рекордные `draws 0.44 мкс`, `pipelines 0.77 мкс`).
 
 - **v1.1.9 («Anti-Microstutter Autotune, Fast Dynamic GMEM & 3-Game PGO» — Turnip A730):** 2-кадровый debounce `GMEM ↔ SYSMEM` + zero-syscall fast-path на 87.5% пассов (`0058`), 2× ускорение `tu_render_pass_gmem_config()` (`0059`) и свежий 3-игровой PGO (`1.31 млрд` счётчиков).
 - **v1.1.6–v1.1.8 («Command Stream & L1D/L1I Polish» — Turnip A730):** пропуск лишних `CCU_CLEAN_COLOR | DEPTH` (`0055`), ленивое запекание `tu_init_hw()` с hot/cold split (`0056`, `−8.4%` на `part submits`), ленивый 1-layout тайлинг + `5.1 КБ` TLS-кэш без `.text.unlikely` (`0057`), рекордный `vkQueueSubmit` (`0.60 мс / 23.08 мкс`).

@@ -844,5 +844,25 @@
     "ru": "Lock-free LUT-таблица 1 КБ для стандартных VkFormat (< 256) в tu6_emit_vertex_input(): убирает десятки миллионов повторных обращений к таблицам форматов vk_format_to_pipe_format / util_format_description при динамическом vertex input (автор Turnip A730)",
     "added_after": "1.1.10",
     "kind": "perf"
+  },
+  {
+    "file": "a730/0063-tu-strip-dead-varyings-depth-only.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu/shader: link complete non-library, non-XFB depth-only pipelines (no FS -> empty_fs) against a temporary lowered noop_fs so nir_opt_varyings_bulk() + ir3_optimize_loop() strip unused VS/TES/GS varyings, ALU, and vertex fetches (Turnip A730; inspired by davdxpx depth-only draw_bench)",
+    "ru": "Вырезание мёртвых varying'ов, лишней математики и чтений вершин из LPDDR5 на полных depth-only / теневых проходах без Fragment Shader (empty_fs) через штатный nir_opt_varyings_bulk() с временным noop_fs (автор Turnip A730, по идее замеров davdxpx)",
+    "added_after": "1.1.11",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0064-ir3-sched-fewer-registers-vs-cs.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3/sched: track running register liveness and prioritize pressure-reducing instructions once >=32 scalar regs are live in non-fragment (VS/TES/TCS/GS/CS) shaders, strictly excluding FS (davdxpx / peanuts-turnip)",
+    "ru": "Снижение давления регистров и спиллов в LPDDR5 в планировщике ir3_sched для вершинных и compute-шейдеров (при >=32 живых регистрах; фрагментные шейдеры строго не затрагиваются — автор davdxpx / peanuts-turnip)",
+    "added_after": "1.1.11",
+    "kind": "perf"
   }
 ]
