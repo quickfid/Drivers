@@ -239,6 +239,7 @@ struct kgsl_pwr_governor {
    uint64_t quiet_until_ns = 0ull;
    uint64_t backoff_until_ns = 0ull;
    uint64_t calm_since_ns = 0ull;
+   uint64_t hold_since_ns = 0ull;
    uint64_t l3_since_ns = 0ull;
    uint64_t core_boost_since_ns = 0ull;
 
@@ -250,13 +251,15 @@ struct kgsl_pwr_governor {
    uint32_t dcvs_fps = 0u;
 
    uint32_t prev_frame_end_ts = 0u;
+   uint32_t prev2_frame_end_ts = 0u;
    uint32_t active_tier = 0u;   /* 0=calm, 1=CMDBATCH, or 55/72/85 for PWR_PERC */
-   bool l3_active = false;      /* Stage 1 gentle L3/memory bus boost */
+   bool l3_active = false;      /* Stage 1 gentle L3/memory bus boost (never stacked with Stage 2) */
    uint32_t overload_streak = 0u;
    uint32_t tight_streak = 0u;
    uint32_t boost_frames = 0u;
    uint32_t boost_stuck_frames = 0u;
    bool has_prev_frame = false;
+   bool has_prev2_frame = false;
 };
 
 static struct kgsl_pwr_governor g_kgsl_pwr_gov;
@@ -264,7 +267,8 @@ static struct kgsl_pwr_governor g_kgsl_pwr_gov;
 static constexpr uint64_t KGSL_GOV_QUIET_NS = 4000000000ull;       /* 4.0s boot / post-load quiet */
 static constexpr uint64_t KGSL_GOV_BACKOFF_NS = 5000000000ull;     /* 5.0s thermal-fight backoff */
 static constexpr uint64_t KGSL_GOV_STUCK_NS = 3000000000ull;       /* 3.0s stuck-boost window */
-static constexpr uint64_t KGSL_GOV_CALM_NS = 450000000ull;         /* 450ms calm step-down */
+static constexpr uint64_t KGSL_GOV_CALM_NS = 500000000ull;         /* 500ms clearly-calm step-down */
+static constexpr uint64_t KGSL_GOV_HOLD_PROBE_NS = 2000000000ull;  /* 2.0s locked-FPS release probe */
 static constexpr uint64_t KGSL_GOV_L3_HOLD_NS = 150000000ull;      /* 150ms L3-only before core */
 
 static inline uint64_t
@@ -321,6 +325,7 @@ kgsl_pwr_gov_reset(uint32_t ctx_id, uint64_t now_ns)
    g_kgsl_pwr_gov.quiet_until_ns = now_ns ? (now_ns + KGSL_GOV_QUIET_NS) : 0ull;
    g_kgsl_pwr_gov.backoff_until_ns = 0ull;
    g_kgsl_pwr_gov.calm_since_ns = 0ull;
+   g_kgsl_pwr_gov.hold_since_ns = 0ull;
    g_kgsl_pwr_gov.l3_since_ns = 0ull;
    g_kgsl_pwr_gov.core_boost_since_ns = 0ull;
    g_kgsl_pwr_gov.dt_count = 0u;
@@ -328,6 +333,7 @@ kgsl_pwr_gov_reset(uint32_t ctx_id, uint64_t now_ns)
    g_kgsl_pwr_gov.budget_ns = 33333333ull;
    g_kgsl_pwr_gov.snapped_fps = 30u;
    g_kgsl_pwr_gov.prev_frame_end_ts = 0u;
+   g_kgsl_pwr_gov.prev2_frame_end_ts = 0u;
    g_kgsl_pwr_gov.active_tier = 0u;
    g_kgsl_pwr_gov.l3_active = false;
    g_kgsl_pwr_gov.overload_streak = 0u;
@@ -335,6 +341,7 @@ kgsl_pwr_gov_reset(uint32_t ctx_id, uint64_t now_ns)
    g_kgsl_pwr_gov.boost_frames = 0u;
    g_kgsl_pwr_gov.boost_stuck_frames = 0u;
    g_kgsl_pwr_gov.has_prev_frame = false;
+   g_kgsl_pwr_gov.has_prev2_frame = false;
 }
 
 static inline void
@@ -368,6 +375,7 @@ kgsl_pwr_release_all(int fd, uint32_t ctx_id)
    kgsl_pwr_release_core(fd, ctx_id);
    kgsl_pwr_release_l3(fd, ctx_id);
    g_kgsl_pwr_gov.calm_since_ns = 0ull;
+   g_kgsl_pwr_gov.hold_since_ns = 0ull;
    g_kgsl_pwr_gov.overload_streak = 0u;
    g_kgsl_pwr_gov.tight_streak = 0u;
 }
@@ -425,7 +433,13 @@ kgsl_pwr_note_present(struct tu_device *device, struct tu_queue *queue, uint32_t
    const uint64_t wait_ns =
       g_kgsl_pwr_gov.frame_wait_ns.exchange(0ull, std::memory_order_relaxed);
    const uint32_t prev_end_ts = g_kgsl_pwr_gov.prev_frame_end_ts;
+   const uint32_t prev2_end_ts = g_kgsl_pwr_gov.prev2_frame_end_ts;
+   const bool had_prev = g_kgsl_pwr_gov.has_prev_frame;
+   const bool had_prev2 = g_kgsl_pwr_gov.has_prev2_frame;
+   g_kgsl_pwr_gov.prev2_frame_end_ts = prev_end_ts;
+   g_kgsl_pwr_gov.has_prev2_frame = had_prev;
    g_kgsl_pwr_gov.prev_frame_end_ts = frame_end_ts;
+   g_kgsl_pwr_gov.has_prev_frame = true;
 
    /* Refresh retired timestamp once per frame (populates lock-free retired cache
     * for wait_timestamp_safe / kgsl_poll_timestamp at virtually zero cost).
@@ -452,32 +466,39 @@ kgsl_pwr_note_present(struct tu_device *device, struct tu_queue *queue, uint32_t
       kgsl_pwr_release_all(device->fd, ctx_id);
       g_kgsl_pwr_gov.quiet_until_ns = now_ns + KGSL_GOV_QUIET_NS;
       g_kgsl_pwr_gov.backoff_until_ns = 0ull;
-      g_kgsl_pwr_gov.has_prev_frame = true;
       g_kgsl_pwr_gov.busy.clear(std::memory_order_release);
       return;
    }
 
-   /* Pure-GPU overload detection (100% immune to CPU/IO hitches and Peanuts
-    * background placed-memory fence waits):
-    *   1. prev_unretired: GPU still hasn't retired the previous frame's end TS.
-    *   2. frame_late && wait_pct >= 30: frame actually missed its cadence by >12.5%
-    *      AND CPU spent >=30% of budget blocked inside KGSL WAITTIMESTAMP.
+   /* Pure-GPU overload detection (100% immune to normal 1-frame-in-flight
+    * double-buffering, CPU/IO hitches, and background placed-memory waits):
+    *   - 1 frame in flight (prev_unretired) at locked FPS (!frame_late) is NORMAL
+    *     pipelining and must NEVER trigger a power boost!
+    *   - True GPU overload requires EITHER:
+    *       1. prev2_unretired: GPU hasn't even retired frame N-2 (2-frame pileup), OR
+    *       2. frame_late (> 1.125x budget) AND (prev_unretired || wait_pct >= 30%).
     */
    const uint64_t budget_ns = g_kgsl_pwr_gov.budget_ns;
-   const bool had_new_work = !g_kgsl_pwr_gov.has_prev_frame || (frame_end_ts != prev_end_ts);
+   const bool had_new_work = !had_prev || (frame_end_ts != prev_end_ts);
    const bool prev_unretired =
-      have_retired && g_kgsl_pwr_gov.has_prev_frame && had_new_work &&
+      have_retired && had_prev && had_new_work &&
       prev_end_ts != 0u && !kgsl_ts_ge(retired_ts, prev_end_ts);
+   const bool prev2_unretired =
+      have_retired && had_prev2 && had_new_work &&
+      prev2_end_ts != 0u && prev2_end_ts != prev_end_ts &&
+      !kgsl_ts_ge(retired_ts, prev2_end_ts);
    const bool frame_late = (dt_ns > (budget_ns + budget_ns / 8ull));
    const uint32_t wait_pct =
       (wait_ns > 0ull && budget_ns > 0ull)
          ? static_cast<uint32_t>(MIN2((wait_ns * 100ull) / budget_ns, 100ull))
          : 0u;
 
-   const bool gpu_overloaded = prev_unretired || (had_new_work && frame_late && wait_pct >= 30u);
-   const bool gpu_calm = !prev_unretired && !frame_late && wait_pct < 15u;
+   const bool gpu_overloaded =
+      prev2_unretired || (had_new_work && frame_late && (prev_unretired || wait_pct >= 30u));
+   const bool gpu_clearly_calm = !prev_unretired && !prev2_unretired && !frame_late;
+   const bool gpu_on_target = !prev2_unretired && !frame_late;
 
-   /* Track target frame budget ONLY when calm & unboosted (or during initial
+   /* Track target frame budget ONLY when on-target & unboosted (or during initial
     * 7-frame fill) so a sustained 60->42 fps drop never drifts budget_ns upward.
     */
    if (dt_ns >= 3500000ull &&
@@ -507,8 +528,6 @@ kgsl_pwr_note_present(struct tu_device *device, struct tu_queue *queue, uint32_t
       }
    }
 
-   g_kgsl_pwr_gov.has_prev_frame = true;
-
    /* Wall-clock quiet window after start or loading screen: stay strictly calm. */
    if (now_ns < g_kgsl_pwr_gov.quiet_until_ns) {
       g_kgsl_pwr_gov.busy.clear(std::memory_order_release);
@@ -526,17 +545,19 @@ kgsl_pwr_note_present(struct tu_device *device, struct tu_queue *queue, uint32_t
 
    if (gpu_overloaded) {
       g_kgsl_pwr_gov.calm_since_ns = 0ull;
+      g_kgsl_pwr_gov.hold_since_ns = 0ull;
       g_kgsl_pwr_gov.tight_streak = 0u;
       if (g_kgsl_pwr_gov.overload_streak < 100u)
          g_kgsl_pwr_gov.overload_streak++;
 
       if (g_kgsl_pwr_gov.active_tier != 0u) {
          g_kgsl_pwr_gov.boost_frames++;
-         g_kgsl_pwr_gov.boost_stuck_frames++;
+         if (frame_late || prev2_unretired)
+            g_kgsl_pwr_gov.boost_stuck_frames++;
 
-         /* Thermal-fight guard: if GPU core boost has been active for >= 3.0s and
-          * GPU remained overloaded on >= 65% of frames (SoC thermal ceiling), stop
-          * fighting DCVS and drop to calm =2 for 5.0s instead of burning heat.
+         /* Thermal-fight guard: triggers ONLY when frames are genuinely STILL late
+          * or 2-frames-backed-up on >= 65% of frames after >= 3.0s of core boost
+          * (never triggers when FPS is locked on target!).
           */
          if (g_kgsl_pwr_gov.core_boost_since_ns != 0ull &&
              (now_ns - g_kgsl_pwr_gov.core_boost_since_ns) >= KGSL_GOV_STUCK_NS &&
@@ -568,8 +589,7 @@ kgsl_pwr_note_present(struct tu_device *device, struct tu_queue *queue, uint32_t
          }
       } else if (g_kgsl_pwr_gov.overload_streak >= 3u) {
          if (cap == KGSL_PWR_CAP_PERC) {
-            /* Smooth PWR_PERC entry: 55% (or 72% if previous frame still unretired). */
-            const uint32_t start_tier = prev_unretired ? 72u : 55u;
+            const uint32_t start_tier = prev2_unretired ? 72u : 55u;
             g_kgsl_pwr_gov.overload_streak = 0u;
             if (kgsl_pwr_set_perc(device->fd, ctx_id, start_tier) == 0) {
                g_kgsl_pwr_gov.active_tier = start_tier;
@@ -588,9 +608,8 @@ kgsl_pwr_note_present(struct tu_device *device, struct tu_queue *queue, uint32_t
                                            std::memory_order_relaxed);
             }
          } else if (have_l3 && !g_kgsl_pwr_gov.l3_active) {
-            /* Stage 1 (SM8475 / 8G1 / 8G2): raise L3/memory bus FIRST without
-             * raising GPU core V^2 voltage; holds for >= 150ms to see if memory
-             * bandwidth alone clears the stall.
+            /* Stage 1 (SM8475 / 8G1 / 8G2): try L3/bus boost alone for 150ms
+             * without raising GPU core V^2 voltage.
              */
             g_kgsl_pwr_gov.overload_streak = 0u;
             if (kgsl_pwr_set_l3(device->fd, ctx_id, true) == 0) {
@@ -607,9 +626,11 @@ kgsl_pwr_note_present(struct tu_device *device, struct tu_queue *queue, uint32_t
             }
          } else if (!g_kgsl_pwr_gov.l3_active ||
                     (now_ns - g_kgsl_pwr_gov.l3_since_ns) >= KGSL_GOV_L3_HOLD_NS) {
-            /* Stage 2: L3 alone did not clear sustained GPU backlog after 150ms ->
-             * arm GPU core CMDBATCH_PWR_CONSTRAINT.
+            /* Stage 2: L3 alone did not clear genuine FPS drop after 150ms ->
+             * release L3_PWR_MAX (never stack CPU-L3-MAX on top of GPU-MAX!)
+             * and hand full GPU+bus control to CMDBATCH_PWR_CONSTRAINT.
              */
+            kgsl_pwr_release_l3(device->fd, ctx_id);
             g_kgsl_pwr_gov.overload_streak = 0u;
             g_kgsl_pwr_gov.active_tier = 1u;
             g_kgsl_pwr_gov.boost_frames = 1u;
@@ -623,17 +644,16 @@ kgsl_pwr_note_present(struct tu_device *device, struct tu_queue *queue, uint32_t
       g_kgsl_pwr_gov.overload_streak = 0u;
 
       /* 60+ fps VSync-headroom guard (strictly inactive at 30/40 fps):
-       * If budget <= 18ms and 2 consecutive frames slip past ~1.077x budget with
-       * real GPU fence wait >= 20%, preemptively arm ONLY gentle Stage 1
-       * (L3_PWR_MAX on SM8475 or 55% PWR_PERC on newer kernels) to prevent
-       * 60->30 VSync hitching without spiking GPU core V^2.
+       * Requires BOTH tight dt (> 1.077x budget) AND prev_unretired (immune to
+       * background placed-memory waits!) for 2 consecutive frames -> arms ONLY
+       * gentle Stage 1 (L3_PWR_MAX or 55% PWR_PERC).
        */
       const bool vsync_tight =
-         (g_kgsl_pwr_gov.budget_ns <= 18000000ull) && had_new_work &&
-         (dt_ns > (g_kgsl_pwr_gov.budget_ns + g_kgsl_pwr_gov.budget_ns / 13ull)) &&
-         (wait_pct >= 20u);
+         (g_kgsl_pwr_gov.budget_ns <= 18000000ull) && had_new_work && prev_unretired &&
+         (dt_ns > (g_kgsl_pwr_gov.budget_ns + g_kgsl_pwr_gov.budget_ns / 13ull));
       if (vsync_tight && g_kgsl_pwr_gov.active_tier == 0u && !g_kgsl_pwr_gov.l3_active) {
          g_kgsl_pwr_gov.calm_since_ns = 0ull;
+         g_kgsl_pwr_gov.hold_since_ns = 0ull;
          g_kgsl_pwr_gov.tight_streak++;
          if (g_kgsl_pwr_gov.tight_streak >= 2u) {
             g_kgsl_pwr_gov.tight_streak = 0u;
@@ -664,36 +684,51 @@ kgsl_pwr_note_present(struct tu_device *device, struct tu_queue *queue, uint32_t
          if (g_kgsl_pwr_gov.active_tier != 0u)
             g_kgsl_pwr_gov.boost_frames++;
 
-         if (gpu_calm) {
+         /* Dual-speed calm release (100% immune to background placed-memory waits):
+          *   - Fast release (500ms) when GPU clearly has spare headroom (!prev_unretired && !frame_late).
+          *   - Gentle release probe (2.0s) when FPS stays locked on target (!prev2_unretired && !frame_late)
+          *     so boost never gets permanently stuck on, nor oscillates on a sustained heavy boss.
+          */
+         bool should_step_down = false;
+         if (gpu_clearly_calm) {
             if (g_kgsl_pwr_gov.calm_since_ns == 0ull)
                g_kgsl_pwr_gov.calm_since_ns = now_ns;
-            if ((now_ns - g_kgsl_pwr_gov.calm_since_ns) >= KGSL_GOV_CALM_NS) {
-               g_kgsl_pwr_gov.calm_since_ns = 0ull;
-               if (g_kgsl_pwr_gov.active_tier != 0u) {
-                  if (cap == KGSL_PWR_CAP_PERC && g_kgsl_pwr_gov.active_tier > 55u) {
-                     /* Smooth step-down on PWR_PERC kernels: 85% -> 72% -> 55% -> NONE. */
-                     const uint32_t lower_tier = (g_kgsl_pwr_gov.active_tier > 72u) ? 72u : 55u;
-                     if (kgsl_pwr_set_perc(device->fd, ctx_id, lower_tier) == 0) {
-                        g_kgsl_pwr_gov.active_tier = lower_tier;
-                        g_kgsl_pwr_gov.boost_stuck_frames = 0u;
-                        if (lower_tier < 72u)
-                           g_kgsl_pwr_gov.core_boost_since_ns = 0ull;
-                     } else {
-                        g_kgsl_pwr_cap.store(KGSL_PWR_CAP_BATCH, std::memory_order_relaxed);
-                        kgsl_pwr_release_core(device->fd, ctx_id);
-                     }
-                  } else {
-                     /* Drop GPU core boost FIRST (immediately cuts V^2 watts);
-                      * L3 stays for one more calm window (450ms) to keep transitions silky.
-                      */
-                     kgsl_pwr_release_core(device->fd, ctx_id);
-                  }
-               } else if (g_kgsl_pwr_gov.l3_active) {
-                  kgsl_pwr_release_l3(device->fd, ctx_id);
-               }
-            }
+            if ((now_ns - g_kgsl_pwr_gov.calm_since_ns) >= KGSL_GOV_CALM_NS)
+               should_step_down = true;
          } else {
             g_kgsl_pwr_gov.calm_since_ns = 0ull;
+         }
+
+         if (gpu_on_target) {
+            if (g_kgsl_pwr_gov.hold_since_ns == 0ull)
+               g_kgsl_pwr_gov.hold_since_ns = now_ns;
+            if ((now_ns - g_kgsl_pwr_gov.hold_since_ns) >= KGSL_GOV_HOLD_PROBE_NS)
+               should_step_down = true;
+         } else {
+            g_kgsl_pwr_gov.hold_since_ns = 0ull;
+         }
+
+         if (should_step_down) {
+            g_kgsl_pwr_gov.calm_since_ns = 0ull;
+            g_kgsl_pwr_gov.hold_since_ns = 0ull;
+            if (g_kgsl_pwr_gov.active_tier != 0u) {
+               if (cap == KGSL_PWR_CAP_PERC && g_kgsl_pwr_gov.active_tier > 55u) {
+                  const uint32_t lower_tier = (g_kgsl_pwr_gov.active_tier > 72u) ? 72u : 55u;
+                  if (kgsl_pwr_set_perc(device->fd, ctx_id, lower_tier) == 0) {
+                     g_kgsl_pwr_gov.active_tier = lower_tier;
+                     g_kgsl_pwr_gov.boost_stuck_frames = 0u;
+                     if (lower_tier < 72u)
+                        g_kgsl_pwr_gov.core_boost_since_ns = 0ull;
+                  } else {
+                     g_kgsl_pwr_cap.store(KGSL_PWR_CAP_BATCH, std::memory_order_relaxed);
+                     kgsl_pwr_release_core(device->fd, ctx_id);
+                  }
+               } else {
+                  kgsl_pwr_release_core(device->fd, ctx_id);
+               }
+            } else if (g_kgsl_pwr_gov.l3_active) {
+               kgsl_pwr_release_l3(device->fd, ctx_id);
+            }
          }
       }
    }

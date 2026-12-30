@@ -1,6 +1,6 @@
 # Turnip A730
 
-👉 **[Download Latest Release — Turnip A730 v1.1.9](https://github.com/quickfid/Drivers/releases/latest)**
+👉 **[Download Latest Release — Turnip A730 v1.1.10](https://github.com/quickfid/Drivers/releases/latest)**
 
 <details open>
 <summary><b>🇷🇺 Русский</b></summary>
@@ -10,19 +10,19 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 ### Почему Turnip A730
 
 - **100% честная графика (`FP32`):** никаких даунгрейдов точности, отключённых эффектов или спидхаков — нативная картинка во всей библиотеке Nintendo Switch, хоумбрю, DXVK и VKD3D.
-- **Заметно быстрее стоковых и сторонних сборок Turnip:** в реальных замерах на POCO F5 Pro обходит `Turnip_A6xx_A7xx_P1-Fix` по барьерам CPU (**`-64%`**), `part submits` (**`-54%`**), рендер-пассам (**`-26%`**), `vkQueueSubmit` (**`-33%`**, до **`0.60 мс`**) и времени GPU/кадра (**`-1.5…-2.2 мс`**).
-- **Свежайший 3-игровой PGO `v1.1.9` (0 устаревших функций, 100% совпадение):** снят заново с нуля на *BotW* (30 FPS) + *Super Mario Odyssey* (60 FPS) + *Luigi's Mansion 3* поверх всех 59 патчей — включает горячий профиль и для рендера, и для компилятора шейдеров (`nir_algebraic` / `ir3_liveness` / `ir3_legalize` / `tu_init_hw` / `tu_autotune`).
-- **Универсальный Adaptive KGSL Governor v2 (`TU_A730_PWR_CONSTRAINT=auto`):** реальные `ns`-таймеры (`4.0 с` тишины на старте/загрузках, `450 мс` спуск, `3.0 с → 5.0 с` анти-троттлинг backoff), привязка/заморозка бюджета `30/40/60/90/120 FPS`, мягкий Эшелон 1 **`L3_PWR_MAX`** на SM8475 до разгона $V^2$ ядра GPU, автопроб `DCVS_PROFILE` + `PWR_PERC` для новых ядер и **60+ FPS VSync-headroom guard**. Ручные `2 | 1 | 0` и `TU_A730_L3_BOOST=0` сохранены.
+- **Заметно быстрее стоковых и сторонних сборок Turnip:** в реальных замерах на POCO F5 Pro обходит `Turnip_A6xx_A7xx_P1-Fix` по барьерам CPU (**`-66%`**, `0.21 мкс`), `part submits` (**`-56%`**, `18.39 мкс`), рендер-пассам (**`-33%`**, `2.01 мкс`), `vkQueueSubmit` (**`-33%`**, `0.60 мс / 23.08 мкс`) и времени GPU/кадра (**`-1.5…-2.2 мс`**).
+- **Свежайший 3-игровой PGO (`1.31 млрд` счётчиков, 100% совпадение всех горячих функций):** снят заново с нуля на *BotW* (30 FPS) + *Super Mario Odyssey* (60 FPS) + *Luigi's Mansion 3* поверх всех 59 патчей — включает горячий профиль и для рендера, и для компилятора шейдеров.
+- **Универсальный Adaptive KGSL Governor v2.1 (`TU_A730_PWR_CONSTRAINT=auto`):** реальные `ns`-таймеры (`4.0 с` тишины на старте/загрузках, `500 мс / 2.0 с` спуск, `3.0 с → 5.0 с` анти-троттлинг backoff), привязка/заморозка бюджета `30/40/60/90/120 FPS`, **нулевой ложный буст при двойной буферизации** (`prev2_unretired` + `frame_late`), раздельные ступени `L3_PWR_MAX → CMDBATCH` (без наложения), автопроб `DCVS_PROFILE` + `PWR_PERC` и **60+ FPS VSync-headroom guard**. Ручные `2 | 1 | 0` и `TU_A730_L3_BOOST=0` сохранены.
 - **Проверенная выносливость в долгих сессиях:** в 20-минутном стресс-тесте *BotW* (в чехле, с включённым Wi-Fi и сотовой сетью) драйвер показал **`4.27 Вт`**, пик SoC **`74 °C`**, стабильные **`30.21 FPS`** в нагруженных сценах и **0 утечек ОЗУ** (`1700 → 2250 MiB`).
 
 ### Выбор файла и совместимость
 
 | Файл | LTO | PGO | Для каких устройств и задач |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.9.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(свежий 3-игровой PGO v1.1.9: BotW + Mario + Luigi's Mansion 3, 0 устаревших функций)* |
-| **`Turnip-A730-v1.1.9-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.9-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
-| **`Turnip-A730-v1.1.9-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
+| **`Turnip-A730-v1.1.10.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(свежий 3-игровой PGO: BotW + Mario + Luigi's Mansion 3, 1.31 млрд счётчиков)* |
+| **`Turnip-A730-v1.1.10-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.10-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
+| **`Turnip-A730-v1.1.10-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
 > Не поддерживаются: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(нет `ARMv8.5-A`)* и **SD 8 Elite** *(Adreno 830)*.
 
@@ -32,16 +32,16 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 **The Legend of Zelda: Breath of the Wild** *(30 к/с — сравнение в строго одинаковых тяжёлых сценах `≥ 3800 draws` без троттлинга + долгий прогон)*
 
-| Показатель | `Turnip P1-Fix` | `v1.0.59` | **Серия `v1.1` / `v1.1.6+`** |
+| Показатель | `Turnip P1-Fix` | `v1.0.59` | **Серия `v1.1` / `v1.1.9+`** |
 | :--- | :--- | :--- | :--- |
-| **FPS в тяжёлых сценах (`≥ 3800 draws`)** | `29.30` к/с | `30.20` к/с | **`30.21` к/с** |
-| **`vkQueueSubmit` (драйвер / 1 вызов)** | `0.89 мс` *(37.7 мкс)* | `0.68 мс` *(22.4 мкс)* | **`0.60 мс` *(23.3 мкс — новый рекорд!)*** |
-| **Отправка чанков (`part submits`)** | `41.56 мкс` | `21.0 мкс` | **`19.0–19.4 мкс` (`-54%` к P1-Fix)** |
-| **Рендер-пассы (`passes`)** | `3.00 мкс` | `2.37 мкс` | **`2.23 мкс` (`-26%` к P1-Fix)** |
-| **Push-дескрипторы (`push descriptors`)** | `0.35 мкс` | `0.29 мкс` | **`0.29–0.30 мкс`** |
-| **Барьеры драйвера (`barriers`)** | `0.61 мкс` | `0.23 мкс` | **`0.22 мкс` (`-64%` к P1-Fix)** |
-| **Нагрузка GPU (`p50 / p90`)** | `23.60 / 25.69 мс` | `22.33 / 23.50 мс` | **`21.70 / 22.95 мс`** |
-| **Полный цикл `rec → GPU p90`** | `35.00 мс` *(> 33.3!)* | `27.71 мс` | **`27.15 мс` (запас `6.2 мс`!)** |
+| **FPS в тяжёлых сценах (`≥ 3800 draws`)** | `29.30` к/с | `30.20` к/с | **`30.21` к/с** *(12 600 кадров подряд без дропов)* |
+| **`vkQueueSubmit` (драйвер / 1 вызов)** | `0.89 мс` *(37.7 мкс)* | `0.68 мс` *(22.4 мкс)* | **`0.60 мс` *(23.08 мкс — новый рекорд!)*** |
+| **Отправка чанков (`part submits`)** | `41.56 мкс` | `21.0 мкс` | **`18.39 мкс` (`-56%` к P1-Fix — рекорд!)** |
+| **Рендер-пассы (`passes`)** | `3.00 мкс` | `2.37 мкс` | **`2.01 мкс` (`-33%` к P1-Fix — рекорд!)** |
+| **Push-дескрипторы (`push descriptors`)** | `0.35 мкс` | `0.29 мкс` | **`0.29–0.31 мкс`** |
+| **Барьеры драйвера (`barriers`)** | `0.61 мкс` | `0.23 мкс` | **`0.21 мкс` (`-66%` к P1-Fix — рекорд!)** |
+| **Нагрузка GPU (`p50 / p90`)** | `23.60 / 25.69 мс` | `22.33 / 23.50 мс` | **`21.70–22.00 / 22.95–23.30 мс`** |
+| **Полный цикл `rec → GPU p90`** | `35.00 мс` *(> 33.3!)* | `27.71 мс` | **`27.15–27.40 мс` (запас `6 мс`!)** |
 | **Среднее потребление (долгий прогон)** | `4.73 Вт` *(6.7 мин)* | `4.48 Вт` *(10.7 мин)* | **`4.27 Вт`** *(20 мин в чехле + Wi-Fi/сеть, `1.38 Вт·ч`)* |
 | **Пиковая температура SoC** | `76 °C` | `71 °C` | **`74 °C`** *(за 20 мин в чехле, `0` утечек ОЗУ)* |
 
@@ -55,7 +55,12 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 | **Полный цикл кадра (`p90`)** | `16.30–16.95 мс` | **`15.80 мс` (-0.50…1.15 мс)** |
 | **Среднее потребление / пик SoC** | — | **`3.28 Вт` / `64 °C`** *(0% троттлинга)* |
 
-### Что нового в `v1.1.9` («Adaptive Governor v2, Anti-Microstutter Autotune & Fresh 0-Mismatch PGO»)
+### Что нового в `v1.1.10` («Zero-False-Boost Adaptive Governor v2.1 + All-Time Record 3-Game PGO»)
+
+- **Фикс ложного буста и 9-секундных скачков в `Adaptive KGSL Governor v2.1` (`tu_knl_kgsl.cc` — Turnip A730):** `prev_unretired` теперь закрыт фильтром реального опоздания кадра `frame_late` (+ учёт позапрошлого кадра `prev2_frame_end_ts`), чтобы обычный 1 кадр в конвейере двойной буферизации при ровных `30.20 / 60.20 FPS` никогда не включал буст; ступени `L3_PWR_MAX` и `CMDBATCH` разделены (без наложения); 60+ FPS guard и двухскоростной спуск (`500 мс / 2.0 с`) полностью изолированы от фоновых ожиданий `placed memory`.
+- **Рекорды CPU драйвера (подтверждено в замере `v1.1.9`):** `passes` **`2.01 мкс`**, `part submits` **`18.39 мкс`**, `vkQueueSubmit` **`0.60 мс (23.08 мкс)`**, `barriers` **`0.21 мкс`**, `pipelines` **`0.79 мкс`** на свежем 3-игровом PGO (`1.31 млрд` счётчиков).
+
+### Что было добавлено в `v1.1.9` («Adaptive Governor v2, Anti-Microstutter Autotune & Fresh 0-Mismatch PGO»)
 
 - **Adaptive KGSL Governor v2 (`tu_knl_kgsl.cc` — Turnip A730):** реальные `ns`-таймеры (`4.0 с` старт/загрузка, `450 мс` спуск, `3.0 с → 5.0 с` анти-троттлинг backoff), фильтр `wait_pct` по реальному опозданию кадра (`dt > 1.125×budget`), привязка/заморозка `budget_ns` (`30/40/60/90/120 FPS`), чистый сброс `prev_ctx`, 4-ступенчатая лестница (**мягкий Эшелон 1 `L3_PWR_MAX`** на `150 мс` до `CMDBATCH` + автопроб `DCVS_PROFILE` и `PWR_PERC`) и **60+ FPS VSync-headroom L3 guard** (спит в 30/40 FPS).
 - **Анти-дёрганье `tu_autotune` + Zero-Syscall Fast-Path (`0058`, `tu_autotune.cc` — Turnip A730):** 2-кадровое подтверждение смены `GMEM ↔ SYSMEM` без лишних записей в атомики + чтение решения под одним `shared_lock` без `refcount` и без `clock_gettime()` на **87.5%** пассов.
@@ -164,19 +169,19 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 ### Why Turnip A730
 
 - **100% Native `FP32` Accuracy:** Zero precision downgrades, disabled effects, or visual hacks — full compatibility across the Nintendo Switch library, homebrew, DXVK, and VKD3D.
-- **Significantly faster than stock & third-party Turnip builds:** On POCO F5 Pro, beats `Turnip_A6xx_A7xx_P1-Fix` in CPU barriers (**`-64%`**), `part submits` (**`-54%`**), render passes (**`-26%`**), `vkQueueSubmit` (**`-33%`**, down to **`0.60 ms`**), and GPU frame time (**`-1.5…-2.2 ms`**).
-- **Fresh 3-Game `v1.1.9` PGO (`0` stale functions, 100% match):** Re-captured from scratch on *BotW* (30 fps) + *Super Mario Odyssey* (60 fps) + *Luigi's Mansion 3* across all 59 patches — covering both rendering hot paths and the shader compiler (`nir_algebraic` / `ir3_liveness` / `ir3_legalize` / `tu_init_hw` / `tu_autotune`).
-- **Universal Adaptive KGSL Governor v2 (`TU_A730_PWR_CONSTRAINT=auto`):** Wall-clock `ns` timers (`4.0 s` boot/load quiet window, `450 ms` calm release, `3.0 s → 5.0 s` thermal-fight backoff), snapped/frozen `30/40/60/90/120 fps` budget, gentle Stage-1 **`L3_PWR_MAX`** bus boost on SM8475 before GPU core $V^2$ `CMDBATCH`, runtime `DCVS_PROFILE` + `PWR_PERC` probing on newer kernels, and a **60+ fps VSync-headroom guard**. Manual `2 | 1 | 0` and `TU_A730_L3_BOOST=0` overrides supported.
+- **Significantly faster than stock & third-party Turnip builds:** On POCO F5 Pro, beats `Turnip_A6xx_A7xx_P1-Fix` in CPU barriers (**`-66%`**, `0.21 us`), `part submits` (**`-56%`**, `18.39 us`), render passes (**`-33%`**, `2.01 us`), `vkQueueSubmit` (**`-33%`**, `0.60 ms / 23.08 us`), and GPU frame time (**`-1.5…-2.2 ms`**).
+- **Fresh 3-Game PGO (`1.31B` counts, 100% hot-function match):** Re-captured from scratch on *BotW* (30 fps) + *Super Mario Odyssey* (60 fps) + *Luigi's Mansion 3* across all 59 patches — covering both rendering hot paths and the shader compiler.
+- **Universal Adaptive KGSL Governor v2.1 (`TU_A730_PWR_CONSTRAINT=auto`):** Wall-clock `ns` timers (`4.0 s` boot/load quiet window, `500 ms / 2.0 s` release, `3.0 s → 5.0 s` thermal-fight backoff), snapped/frozen `30/40/60/90/120 fps` budget, **zero false boosts on double-buffering** (`prev2_unretired` + `frame_late`), mutually exclusive `L3_PWR_MAX → CMDBATCH` stages (no stacking), runtime `DCVS_PROFILE` + `PWR_PERC` probing, and **60+ fps VSync-headroom guard**. Manual `2 | 1 | 0` and `TU_A730_L3_BOOST=0` overrides supported.
 - **Proven long-session endurance:** In a 20-minute *BotW* torture test (in a phone case, Wi-Fi & cellular ON), averaged **`4.27 W`**, **`74 °C`** peak SoC, locked **`30.21 FPS`** in heavy scenes, and **0 RAM leaks** (`1700 → 2250 MiB`).
 
 ### File Selection & Compatibility
 
 | File | LTO | PGO | Best For |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.9.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh 3-game v1.1.9 PGO: BotW + Mario + Luigi's Mansion 3, 0 stale functions)* |
-| **`Turnip-A730-v1.1.9-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.9-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
-| **`Turnip-A730-v1.1.9-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
+| **`Turnip-A730-v1.1.10.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh 3-game PGO: BotW + Mario + Luigi's Mansion 3, 1.31B counts)* |
+| **`Turnip-A730-v1.1.10-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.10-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
+| **`Turnip-A730-v1.1.10-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
 
 > Not supported: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(no `ARMv8.5-A`)* and **SD 8 Elite** *(Adreno 830)*.
 
@@ -186,16 +191,16 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 **The Legend of Zelda: Breath of the Wild** *(30 fps — strictly matched unthrottled heavy scenes `≥ 3800 draws` + endurance run)*
 
-| Metric | `Turnip P1-Fix` | `v1.0.59` | **`v1.1` / `v1.1.6+`** |
+| Metric | `Turnip P1-Fix` | `v1.0.59` | **`v1.1` / `v1.1.9+`** |
 | :--- | :--- | :--- | :--- |
-| **Heavy-scene FPS (`≥ 3800 draws`)** | `29.30` fps | `30.20` fps | **`30.21` fps** |
-| **`vkQueueSubmit` (driver / call)** | `0.89 ms` *(37.7 us)* | `0.68 ms` *(22.4 us)* | **`0.60 ms` *(23.3 us — new record!)*** |
-| **Chunk submits (`part submits`)** | `41.56 us` | `21.0 us` | **`19.0–19.4 us` (`-54%` vs P1-Fix)** |
-| **Render passes (`passes`)** | `3.00 us` | `2.37 us` | **`2.23 us` (`-26%` vs P1-Fix)** |
-| **Push descriptors (`push descriptors`)** | `0.35 us` | `0.29 us` | **`0.29–0.30 us`** |
-| **CPU driver barriers (`barriers`)** | `0.61 us` | `0.23 us` | **`0.22 us` (`-64%` vs P1-Fix)** |
-| **GPU busy (`p50 / p90`)** | `23.60 / 25.69 ms` | `22.33 / 23.50 ms` | **`21.70 / 22.95 ms`** |
-| **End-to-end `rec → GPU p90`** | `35.00 ms` *(> 33.3!)* | `27.71 ms` | **`27.15 ms` (`6.2 ms` headroom!)** |
+| **Heavy-scene FPS (`≥ 3800 draws`)** | `29.30` fps | `30.20` fps | **`30.21` fps** *(12,600 consecutive drop-free frames)* |
+| **`vkQueueSubmit` (driver / call)** | `0.89 ms` *(37.7 us)* | `0.68 ms` *(22.4 us)* | **`0.60 ms` *(23.08 us — new record!)*** |
+| **Chunk submits (`part submits`)** | `41.56 us` | `21.0 us` | **`18.39 us` (`-56%` vs P1-Fix — record!)** |
+| **Render passes (`passes`)** | `3.00 us` | `2.37 us` | **`2.01 us` (`-33%` vs P1-Fix — record!)** |
+| **Push descriptors (`push descriptors`)** | `0.35 us` | `0.29 us` | **`0.29–0.31 us`** |
+| **CPU driver barriers (`barriers`)** | `0.61 us` | `0.23 us` | **`0.21 us` (`-66%` vs P1-Fix — record!)** |
+| **GPU busy (`p50 / p90`)** | `23.60 / 25.69 ms` | `22.33 / 23.50 ms` | **`21.70–22.00 / 22.95–23.30 ms`** |
+| **End-to-end `rec → GPU p90`** | `35.00 ms` *(> 33.3!)* | `27.71 ms` | **`27.15–27.40 ms` (`6 ms` headroom!)** |
 | **Average power draw (long run)** | `4.73 W` *(6.7 min)* | `4.48 W` *(10.7 min)* | **`4.27 W`** *(20 min in case + Wi-Fi/cellular, `1.38 Wh`)* |
 | **Peak SoC temperature** | `76 °C` | `71 °C` | **`74 °C`** *(20 min in case, `0` RAM leaks)* |
 
@@ -209,7 +214,12 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 | **Full frame pipeline (`p90`)** | `16.30–16.95 ms` | **`15.80 ms` (-0.50–1.15 ms)** |
 | **Average power / peak SoC** | — | **`3.28 W` / `64 °C`** *(0% throttling)* |
 
-### What's New in `v1.1.9` ("Adaptive Governor v2, Anti-Microstutter Autotune & Fresh 0-Mismatch PGO")
+### What's New in `v1.1.10` ("Zero-False-Boost Adaptive Governor v2.1 + All-Time Record 3-Game PGO")
+
+- **Fixed False Double-Buffer Boost & 9s DCVS Oscillation in `Adaptive KGSL Governor v2.1` (`tu_knl_kgsl.cc` — Turnip A730):** Gates `prev_unretired` with `frame_late` and tracks `prev2_frame_end_ts` (`N-2`) so normal 1-frame-in-flight double-buffering at locked `30.20 / 60.20 fps` never triggers boosts; makes `L3_PWR_MAX` and `CMDBATCH` mutually exclusive (never stacked); isolates 60+ fps headroom guard and dual-speed calm release (`500 ms / 2.0 s`) from background `placed memory` waits.
+- **Verified All-Time CPU Records (`v1.1.9` BotW log):** `passes` **`2.01 us`**, `part submits` **`18.39 us`**, `vkQueueSubmit` **`0.60 ms (23.08 us)`**, `barriers` **`0.21 us`**, `pipelines` **`0.79 us`** on fresh 3-game PGO (`1.31B` counts).
+
+### Added in `v1.1.9` ("Adaptive Governor v2, Anti-Microstutter Autotune & Fresh 0-Mismatch PGO")
 
 - **Adaptive KGSL Governor v2 (`tu_knl_kgsl.cc` — Turnip A730):** Wall-clock `ns` timers (`4.0 s` boot/load quiet window, `450 ms` calm release, `3.0 s → 5.0 s` thermal-fight backoff), late-frame `wait_pct` gating (`dt > 1.125×budget`), snapped/frozen `30/40/60/90/120 fps` budget, clean `prev_ctx` release, 4-tier ladder (**gentle Stage-1 `L3_PWR_MAX`** for `150 ms` before `CMDBATCH` + runtime `DCVS_PROFILE` & `PWR_PERC` probing), and **60+ fps VSync-headroom L3 guard** (inactive at 30/40 fps).
 - **Anti-Jitter `tu_autotune` + Zero-Syscall Fast-Path (`0058`, `tu_autotune.cc` — Turnip A730):** 2-step `GMEM ↔ SYSMEM` mode-switch debounce with zero steady-state atomic stores + single-`shared_lock` fast-path skipping `refcount` atomics and `clock_gettime()` on **87.5%** of render passes.
