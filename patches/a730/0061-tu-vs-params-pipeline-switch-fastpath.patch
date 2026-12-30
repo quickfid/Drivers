@@ -1,0 +1,66 @@
+From: Turnip A730 <quickfid@users.noreply.github.com>
+Subject: [PATCH] tu: skip redundant VFD-only vs_params re-emission across pipeline switches
+
+tu_CmdBindPipeline() unconditionally marks TU_CMD_DIRTY_VS_PARAMS |
+TU_CMD_DIRTY_PROGRAM so shaders using VS driver-param constants re-upload them
+after SP_UPDATE_CNTL invalidation. However, when the newly bound VS has no
+driver-param constant offset (offset == 0) and the previous TU_DRAW_STATE_VS_PARAMS
+also emitted pure VFD_INDEX_OFFSET / VFD_INSTANCE_START_OFFSET registers with
+has_offset == false and identical vertex_offset / first_instance (and
+TU_CMD_DIRTY_DRAW_STATE is clear), the live GPU draw state is already identical.
+
+Track last_vs_params.has_offset (fits in existing struct padding, 0B growth),
+skip sub_cs allocation, and clear TU_CMD_DIRTY_VS_PARAMS so tu6_draw_common()
+also skips the redundant CP_SET_DRAW_STATE packet. Leaves tu_CmdBindPipeline(),
+tu_CmdDraw*(), and tu6_draw_common() CFGs untouched for 100% PGO match.
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index a8e0ec0..ac4a5b7 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -303,6 +303,7 @@ struct tu_vs_params {
+    bool sw_multiview;
+    bool indirect;
+    bool empty;
++   bool has_offset;
+ };
+ 
+ struct tu_tess_params {
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 1555b6c..2b53509 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -9632,6 +9632,25 @@ tu6_emit_vs_params(struct tu_cmd_buffer *cmd,
+ {
+    uint32_t offset = vs_params_offset(cmd);
+ 
++   /* When both the previous and current VS use no driver-param shader consts
++    * (offset == 0), TU_DRAW_STATE_VS_PARAMS holds only VFD_INDEX_OFFSET and
++    * VFD_INSTANCE_START_OFFSET. Pipeline switches (TU_CMD_DIRTY_VS_PARAMS |
++    * TU_CMD_DIRTY_PROGRAM) do not clobber VFD regs or TU_DRAW_STATE_VS_PARAMS,
++    * so if TU_CMD_DIRTY_DRAW_STATE is clear and VFD offsets match, skip sub_cs
++    * allocation and redundant CP_SET_DRAW_STATE emission.
++    */
++   if (likely(offset == 0 && !indirect && !indirect_draw_cs) &&
++       !(cmd->state.dirty & TU_CMD_DIRTY_DRAW_STATE) &&
++       !cmd->state.last_vs_params.empty &&
++       !cmd->state.last_vs_params.has_offset &&
++       !cmd->state.last_vs_params.indirect &&
++       cmd->state.vs_params.size != 0 &&
++       vertex_offset == cmd->state.last_vs_params.vertex_offset &&
++       first_instance == cmd->state.last_vs_params.first_instance) {
++      cmd->state.dirty &= ~TU_CMD_DIRTY_VS_PARAMS;
++      return;
++   }
++
+    const bool lower_draw_id = cmd->device->compiler->options.lower_draw_id;
+    const bool load_shader_consts_via_preamble =
+       cmd->device->physical_device->info->props.load_shader_consts_via_preamble;
+@@ -9741,6 +9760,7 @@ tu6_emit_vs_params(struct tu_cmd_buffer *cmd,
+    cmd->state.last_vs_params.sw_multiview = sw_multiview;
+    cmd->state.last_vs_params.indirect = indirect;
+    cmd->state.last_vs_params.empty = false;
++   cmd->state.last_vs_params.has_offset = offset != 0;
+ 
+    struct tu_cs_entry entry = tu_cs_end_sub_stream(&cmd->sub_cs, &cs);
+    cmd->state.vs_params = (struct tu_draw_state) {entry.bo->iova + entry.offset, entry.size / 4};

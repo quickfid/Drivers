@@ -90,8 +90,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "Lock-free 64-bit userspace KGSL retired timestamp cache, zero-alloc TLS submit cache, KGSL priority 5 + VK type, and Adaptive Governor v2 (wall-clock ns timers, 4.0s boot/load quiet window, late-frame wait gating, cadence-snapped frozen budget, clean prev_ctx release, 4-tier DCVS_PROFILE/PWR_PERC/L3_PWR_MAX/CMDBATCH ladder, 60+ fps VSync-headroom L3 guard, zero overhead in kgsl_queue_submit; manual 2|1|0, TU_A730_L3_BOOST=0) (Turnip A730)",
-    "ru": "64-битный lock-free кэш GPU timestamps, zero-alloc TLS-слот сабмита, приоритет KGSL 5 + тип VK и Adaptive Governor v2 (wall-clock ns-таймеры, 4.0с окно тишины после старта/загрузки, фильтр wait_pct по реальной просадке кадра, привязка бюджета к 30/40/60/90/120 FPS, чистый сброс при смене контекста, 4-уровневая лестница DCVS_PROFILE / PWR_PERC / мягкий L3_PWR_MAX → CMDBATCH и анти-микростаттер 60+ FPS; ручные 2|1|0, TU_A730_L3_BOOST=0 — автор Turnip A730)",
+    "summary": "Lock-free 64-bit userspace KGSL retired timestamp cache, zero-alloc TLS submit cache, KGSL priority 5 + VK type, and clean 3-mode TU_A730_PWR_CONSTRAINT=2|1|0 (default 2: context PWR_CONSTRAINT only, zero extra ioctls or governor conflict with emulator GPU clock floor) (Turnip A730)",
+    "ru": "64-битный lock-free кэш GPU timestamps, zero-alloc TLS-слот сабмита, приоритет KGSL 5 + тип VK и чистый 3-режимный TU_A730_PWR_CONSTRAINT=2|1|0 (по умолчанию 2: только контекстный PWR_CONSTRAINT без userspace-гувернера и конфликтов с GPU clock floor эмулятора — автор Turnip A730)",
     "added_after": "1.0.16",
     "kind": "perf"
   },
@@ -813,6 +813,36 @@
     "summary": "tu: hoist layout-independent GMEM allocation setup outside TU_GMEM_LAYOUT_COUNT loop and add O(1) single-subpass fast-path in tu_render_pass_gmem_config() for Dynamic Rendering (Turnip A730)",
     "ru": "Ускорение tu_render_pass_gmem_config() вдвое для Dynamic Rendering: вынос раскладки GMEM из цикла по layout и O(1)-путь для односабпассных проходов (автор Turnip A730)",
     "added_after": "1.1.8",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0060-tu-descriptor-update-hoisted-fastpath.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu/descriptors: hoist descriptorType switch, count, stride, and invariant flags out of inner update loops + direct UBO & dynamic-sampler COMBINED_IMAGE_SAMPLER tight loops with constant-size memset zeroing (Turnip A730)",
+    "ru": "Ускорение #1 и #4 самых горячих путей драйвера (tu_update_descriptor_sets / write_ubo_descriptor / write_combined_image_sampler_descriptor): вынос switch(descriptorType) и инвариантов из внутреннего цикла + прямые быстрые циклы для UBO и текстур с векторным memset (автор Turnip A730)",
+    "added_after": "1.1.10",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0061-tu-vs-params-pipeline-switch-fastpath.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu: skip redundant sub_cs allocation and CP_SET_DRAW_STATE(VS_PARAMS) emission across pipeline switches when both previous and current VS have offset == 0 (VFD-only) and identical vertex_offset / first_instance (Turnip A730)",
+    "ru": "Пропуск лишних аллокаций sub_cs и повторной отправки CP_SET_DRAW_STATE(VS_PARAMS) при смене пайплайна, когда оба вершинных шейдера не используют driver-param константы (offset == 0) и смещения VFD не менялись (автор Turnip A730)",
+    "added_after": "1.1.10",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0062-tu-vertex-input-format-lut.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu/pipeline: 1 KiB lock-free atomic LUT for standard VkFormat (< 256) in tu6_emit_vertex_input(), eliminating millions of redundant format-table lookups per frame (Turnip A730)",
+    "ru": "Lock-free LUT-таблица 1 КБ для стандартных VkFormat (< 256) в tu6_emit_vertex_input(): убирает десятки миллионов повторных обращений к таблицам форматов vk_format_to_pipe_format / util_format_description при динамическом vertex input (автор Turnip A730)",
+    "added_after": "1.1.10",
     "kind": "perf"
   }
 ]

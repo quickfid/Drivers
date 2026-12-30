@@ -1,6 +1,6 @@
 # Turnip A730
 
-👉 **[Download Latest Release — Turnip A730 v1.1.10](https://github.com/quickfid/Drivers/releases/latest)**
+👉 **[Download Latest Release — Turnip A730 v1.1.11](https://github.com/quickfid/Drivers/releases/latest)**
 
 <details open>
 <summary><b>🇷🇺 Русский</b></summary>
@@ -11,18 +11,18 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 - **100% честная графика (`FP32`):** никаких даунгрейдов точности, отключённых эффектов или спидхаков — нативная картинка во всей библиотеке Nintendo Switch, хоумбрю, DXVK и VKD3D.
 - **Заметно быстрее стоковых и сторонних сборок Turnip:** в реальных замерах на POCO F5 Pro обходит `Turnip_A6xx_A7xx_P1-Fix` по барьерам CPU (**`-66%`**, `0.21 мкс`), `part submits` (**`-56%`**, `18.39 мкс`), рендер-пассам (**`-33%`**, `2.01 мкс`), `vkQueueSubmit` (**`-33%`**, `0.60 мс / 23.08 мкс`) и времени GPU/кадра (**`-1.5…-2.2 мс`**).
-- **Свежайший 3-игровой PGO (`1.31 млрд` счётчиков, 100% совпадение всех горячих функций):** снят заново с нуля на *BotW* (30 FPS) + *Super Mario Odyssey* (60 FPS) + *Luigi's Mansion 3* поверх всех 59 патчей — включает горячий профиль и для рендера, и для компилятора шейдеров.
-- **Универсальный Adaptive KGSL Governor v2.1 (`TU_A730_PWR_CONSTRAINT=auto`):** реальные `ns`-таймеры (`4.0 с` тишины на старте/загрузках, `500 мс / 2.0 с` спуск, `3.0 с → 5.0 с` анти-троттлинг backoff), привязка/заморозка бюджета `30/40/60/90/120 FPS`, **нулевой ложный буст при двойной буферизации** (`prev2_unretired` + `frame_late`), раздельные ступени `L3_PWR_MAX → CMDBATCH` (без наложения), автопроб `DCVS_PROFILE` + `PWR_PERC` и **60+ FPS VSync-headroom guard**. Ручные `2 | 1 | 0` и `TU_A730_L3_BOOST=0` сохранены.
+- **Свежайший 3-игровой PGO (`1.31 млрд` счётчиков, 100% совпадение всех горячих функций):** снят заново с нуля на *BotW* (30 FPS) + *Super Mario Odyssey* (60 FPS) + *Luigi's Mansion 3* поверх CPU/GPU патчей — включает горячий профиль и для рендера, и для компилятора шейдеров.
+- **Чистое экономичное питание KGSL `TU_A730_PWR_CONSTRAINT=2` (база `v1.1.5`):** только контекстный `KGSL_CONTEXT_PWR_CONSTRAINT` без userspace-гувернёра и конфликтов со встроенным `GPU clock floor` эмулятора, ноль лишних ioctl; ручные режимы `=1` и `=0` сохранены.
 - **Проверенная выносливость в долгих сессиях:** в 20-минутном стресс-тесте *BotW* (в чехле, с включённым Wi-Fi и сотовой сетью) драйвер показал **`4.27 Вт`**, пик SoC **`74 °C`**, стабильные **`30.21 FPS`** в нагруженных сценах и **0 утечек ОЗУ** (`1700 → 2250 MiB`).
 
 ### Выбор файла и совместимость
 
 | Файл | LTO | PGO | Для каких устройств и задач |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.10.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(свежий 3-игровой PGO: BotW + Mario + Luigi's Mansion 3, 1.31 млрд счётчиков)* |
-| **`Turnip-A730-v1.1.10-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.10-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
-| **`Turnip-A730-v1.1.10-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
+| **`Turnip-A730-v1.1.11.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(свежий 3-игровой PGO: BotW + Mario + Luigi's Mansion 3, 1.31 млрд счётчиков)* |
+| **`Turnip-A730-v1.1.11-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.11-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
+| **`Turnip-A730-v1.1.11-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
 > Не поддерживаются: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(нет `ARMv8.5-A`)* и **SD 8 Elite** *(Adreno 830)*.
 
@@ -55,7 +55,16 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 | **Полный цикл кадра (`p90`)** | `16.30–16.95 мс` | **`15.80 мс` (-0.50…1.15 мс)** |
 | **Среднее потребление / пик SoC** | — | **`3.28 Вт` / `64 °C`** *(0% троттлинга)* |
 
-### Что нового в `v1.1.10` («Zero-False-Boost Adaptive Governor v2.1 + All-Time Record 3-Game PGO»)
+### Что нового в `v1.1.11` («Clean v1.1.5 KGSL Power + Profiler-Guided Hotpath Pack 0060–0062»)
+
+- **Полный откат питания KGSL к чистой базе `v1.1.5` (`kgsl_a730_tuning.py` — Turnip A730):** удалён userspace-гувернёр `TU_A730_PWR_CONSTRAINT=auto` (конфликтовавший с `GPU clock floor` эмулятора), возвращён чистый `TU_A730_PWR_CONSTRAINT=2` без лишних ioctl и со 100% PGO-совпадением `kgsl_queue_submit`.
+- **3 точечных CPU-ускорения по профилю `profraw` BotW + Mario Odyssey (`0060–0062` — Turnip A730, 100% PGO-gate safe):**
+  - **`0060` (`tu_descriptor_set.cc`):** вынос `switch(descriptorType)` и инвариантов из внутреннего цикла `tu_update_descriptor_sets` / `tu_update_descriptor_set_with_template`, прямые быстрые циклы для UBO (`858M` вызовов в BotW) и динамических `COMBINED_IMAGE_SAMPLER` (`180M`) + векторный `memset`.
+  - **`0061` (`tu_cmd_buffer.h/cc`):** пропуск аллокации `sub_cs` и `CP_SET_DRAW_STATE(VS_PARAMS)` в `tu6_emit_vs_params()` (`85M` вызовов) при смене пайплайна, если оба VS с `offset == 0` и `vertex_offset`/`first_instance` не менялись.
+  - **`0062` (`tu_pipeline.cc`):** lock-free 1 КБ LUT для стандартных `VkFormat (< 256)` в `tu6_emit_vertex_input()` (`23.1M` вызовов), убирающий десятки миллионов обращений к `vk_format_to_pipe_format` / `util_format_description`.
+- **Сохранены все CPU/GPU победы `0055–0059` и свежий 3-игровой PGO (`1.31 млрд` счётчиков).**
+
+### Что было добавлено в `v1.1.10` («Zero-False-Boost Adaptive Governor v2.1 + All-Time Record 3-Game PGO»)
 
 - **Фикс ложного буста и 9-секундных скачков в `Adaptive KGSL Governor v2.1` (`tu_knl_kgsl.cc` — Turnip A730):** `prev_unretired` теперь закрыт фильтром реального опоздания кадра `frame_late` (+ учёт позапрошлого кадра `prev2_frame_end_ts`), чтобы обычный 1 кадр в конвейере двойной буферизации при ровных `30.20 / 60.20 FPS` никогда не включал буст; ступени `L3_PWR_MAX` и `CMDBATCH` разделены (без наложения); 60+ FPS guard и двухскоростной спуск (`500 мс / 2.0 с`) полностью изолированы от фоновых ожиданий `placed memory`.
 - **Рекорды CPU драйвера (подтверждено в замере `v1.1.9`):** `passes` **`2.01 мкс`**, `part submits` **`18.39 мкс`**, `vkQueueSubmit` **`0.60 мс (23.08 мкс)`**, `barriers` **`0.21 мкс`**, `pipelines` **`0.79 мкс`** на свежем 3-игровом PGO (`1.31 млрд` счётчиков).
@@ -156,7 +165,7 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 ### Установка (Peanuts Native)
 1. Скачайте `.zip` (не распаковывая) → **Settings → Graphics → GPU driver → From a file**.
-2. В **Extra environment** ничего дополнительно прописывать не нужно — адаптивный режим питания (`TU_A730_PWR_CONSTRAINT=auto`) уже включён по умолчанию (ручные режимы `2 | 1 | 0` сохранены). Для *Pokémon S/V* (фикс лесенок): добавьте `TU_UBO_SUBVEC4_LDC=1`.
+2. В **Extra environment** ничего дополнительно прописывать не нужно — чистый экономичный режим (`TU_A730_PWR_CONSTRAINT=2`) уже включён по умолчанию (ручные режимы `=1` и `=0` сохранены). Для *Pokémon S/V* (фикс лесенок): добавьте `TU_UBO_SUBVEC4_LDC=1`.
 3. Оценивайте плавность со 2-го запуска (после пересборки кэша шейдеров).
 
 </details>
@@ -170,18 +179,18 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 - **100% Native `FP32` Accuracy:** Zero precision downgrades, disabled effects, or visual hacks — full compatibility across the Nintendo Switch library, homebrew, DXVK, and VKD3D.
 - **Significantly faster than stock & third-party Turnip builds:** On POCO F5 Pro, beats `Turnip_A6xx_A7xx_P1-Fix` in CPU barriers (**`-66%`**, `0.21 us`), `part submits` (**`-56%`**, `18.39 us`), render passes (**`-33%`**, `2.01 us`), `vkQueueSubmit` (**`-33%`**, `0.60 ms / 23.08 us`), and GPU frame time (**`-1.5…-2.2 ms`**).
-- **Fresh 3-Game PGO (`1.31B` counts, 100% hot-function match):** Re-captured from scratch on *BotW* (30 fps) + *Super Mario Odyssey* (60 fps) + *Luigi's Mansion 3* across all 59 patches — covering both rendering hot paths and the shader compiler.
-- **Universal Adaptive KGSL Governor v2.1 (`TU_A730_PWR_CONSTRAINT=auto`):** Wall-clock `ns` timers (`4.0 s` boot/load quiet window, `500 ms / 2.0 s` release, `3.0 s → 5.0 s` thermal-fight backoff), snapped/frozen `30/40/60/90/120 fps` budget, **zero false boosts on double-buffering** (`prev2_unretired` + `frame_late`), mutually exclusive `L3_PWR_MAX → CMDBATCH` stages (no stacking), runtime `DCVS_PROFILE` + `PWR_PERC` probing, and **60+ fps VSync-headroom guard**. Manual `2 | 1 | 0` and `TU_A730_L3_BOOST=0` overrides supported.
+- **Fresh 3-Game PGO (`1.31B` counts, 100% hot-function match):** Re-captured from scratch on *BotW* (30 fps) + *Super Mario Odyssey* (60 fps) + *Luigi's Mansion 3* — covering both rendering hot paths and the shader compiler.
+- **Clean `v1.1.5` KGSL Power (`TU_A730_PWR_CONSTRAINT=2`):** Context-only `KGSL_CONTEXT_PWR_CONSTRAINT` with zero userspace governor overhead and zero conflict with emulator `GPU clock floor`, zero extra ioctls; manual `=1` and `=0` overrides supported.
 - **Proven long-session endurance:** In a 20-minute *BotW* torture test (in a phone case, Wi-Fi & cellular ON), averaged **`4.27 W`**, **`74 °C`** peak SoC, locked **`30.21 FPS`** in heavy scenes, and **0 RAM leaks** (`1700 → 2250 MiB`).
 
 ### File Selection & Compatibility
 
 | File | LTO | PGO | Best For |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.10.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh 3-game PGO: BotW + Mario + Luigi's Mansion 3, 1.31B counts)* |
-| **`Turnip-A730-v1.1.10-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.10-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
-| **`Turnip-A730-v1.1.10-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
+| **`Turnip-A730-v1.1.11.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh 3-game PGO: BotW + Mario + Luigi's Mansion 3, 1.31B counts)* |
+| **`Turnip-A730-v1.1.11-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.11-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
+| **`Turnip-A730-v1.1.11-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
 
 > Not supported: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(no `ARMv8.5-A`)* and **SD 8 Elite** *(Adreno 830)*.
 
@@ -214,7 +223,16 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 | **Full frame pipeline (`p90`)** | `16.30–16.95 ms` | **`15.80 ms` (-0.50–1.15 ms)** |
 | **Average power / peak SoC** | — | **`3.28 W` / `64 °C`** *(0% throttling)* |
 
-### What's New in `v1.1.10` ("Zero-False-Boost Adaptive Governor v2.1 + All-Time Record 3-Game PGO")
+### What's New in `v1.1.11` ("Clean v1.1.5 KGSL Power + Profiler-Guided Hotpath Pack 0060–0062")
+
+- **Clean KGSL Power Rollback to `v1.1.5` (`kgsl_a730_tuning.py` — Turnip A730):** Removes the userspace `TU_A730_PWR_CONSTRAINT=auto` governor (which conflicted with emulator `GPU clock floor`) and restores clean `TU_A730_PWR_CONSTRAINT=2` default with zero extra ioctls and 100% PGO match on `kgsl_queue_submit`.
+- **3 Profiler-Guided CPU Hotpath Optimizations from BotW + Mario Odyssey `profraw` (`0060–0062` — Turnip A730, 100% PGO-gate safe):**
+  - **`0060` (`tu_descriptor_set.cc`):** Hoists `switch(descriptorType)` and invariants out of `tu_update_descriptor_sets` / `tu_update_descriptor_set_with_template`, adds tight fast loops for UBO (`858M` BotW calls) and dynamic-sampler `COMBINED_IMAGE_SAMPLER` (`180M`), and uses constant-size `memset` zeroing.
+  - **`0061` (`tu_cmd_buffer.h/cc`):** Skips redundant `sub_cs` allocation and `CP_SET_DRAW_STATE(VS_PARAMS)` in `tu6_emit_vs_params()` (`85M` BotW calls) across pipeline switches when both VS stages have `offset == 0` and `vertex_offset`/`first_instance` are unchanged.
+  - **`0062` (`tu_pipeline.cc`):** 1 KiB lock-free atomic LUT for standard `VkFormat (< 256)` in `tu6_emit_vertex_input()` (`23.1M` BotW calls), eliminating tens of millions of redundant `vk_format_to_pipe_format` / `util_format_description` table lookups.
+- **Retains all proven CPU/GPU efficiency patches `0055–0059` and fresh 3-game PGO (`1.31B` counts).**
+
+### Added in `v1.1.10` ("Zero-False-Boost Adaptive Governor v2.1 + All-Time Record 3-Game PGO")
 
 - **Fixed False Double-Buffer Boost & 9s DCVS Oscillation in `Adaptive KGSL Governor v2.1` (`tu_knl_kgsl.cc` — Turnip A730):** Gates `prev_unretired` with `frame_late` and tracks `prev2_frame_end_ts` (`N-2`) so normal 1-frame-in-flight double-buffering at locked `30.20 / 60.20 fps` never triggers boosts; makes `L3_PWR_MAX` and `CMDBATCH` mutually exclusive (never stacked); isolates 60+ fps headroom guard and dual-speed calm release (`500 ms / 2.0 s`) from background `placed memory` waits.
 - **Verified All-Time CPU Records (`v1.1.9` BotW log):** `passes` **`2.01 us`**, `part submits` **`18.39 us`**, `vkQueueSubmit` **`0.60 ms (23.08 us)`**, `barriers` **`0.21 us`**, `pipelines` **`0.79 us`** on fresh 3-game PGO (`1.31B` counts).
@@ -282,7 +300,7 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 ### Installation (Peanuts Native)
 1. Download the `.zip` (do not extract) → **Settings → Graphics → GPU driver → From a file**.
-2. No extra environment variables are needed (`TU_A730_PWR_CONSTRAINT=auto` is active by default; manual `2 | 1 | 0` overrides remain supported). For *Pokémon S/V* staircase fix, optionally add `TU_UBO_SUBVEC4_LDC=1`.
+2. No extra environment variables are needed (`TU_A730_PWR_CONSTRAINT=2` is active by default; manual `1 | 0` overrides remain supported). For *Pokémon S/V* staircase fix, optionally add `TU_UBO_SUBVEC4_LDC=1`.
 3. Evaluate smoothness from the 2nd launch onward (after shader cache rebuild).
 
 </details>

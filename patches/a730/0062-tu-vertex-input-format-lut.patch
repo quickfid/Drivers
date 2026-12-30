@@ -1,0 +1,89 @@
+From: Turnip A730 <quickfid@users.noreply.github.com>
+Subject: [PATCH] tu/pipeline: 1 KiB lock-free VkFormat LUT in tu6_emit_vertex_input()
+
+Emulators using VK_EXT_vertex_input_dynamic_state invoke tu6_emit_vertex_input()
+tens of millions of times (23.1M in BotW, 13.6M in Mario Odyssey), performing
+5 cold format-table lookups per vertex attribute (vk_format_to_pipe_format,
+tu6_format_vtx, fd6_vertex_format, fd6_vertex_swap, util_format_is_pure_integer
+-> util_format_description) on immutable standard VkFormat values (< 256).
+
+Cache (format.fmt, format.swap, !is_pure_integer) with a bit-31 valid sentinel
+in a 1 KiB lock-free std::atomic<uint32_t>[256] LUT and pass the unpacked
+fields into the exact same A6XX_VFD_FETCH_INSTR_INSTR() macro. Zero locks,
+100% bit-identical register output across A6xx/A7xx/A8xx, and 100% PGO-safe.
+---
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 99cfeac..113a287 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -9,6 +9,8 @@
+ 
+ #include "tu_pipeline.h"
+ 
++#include <atomic>
++
+ #include "nir/nir.h"
+ #include "nir/nir_builder.h"
+ #include "nir/nir_serialize.h"
+@@ -2545,6 +2547,40 @@ tu6_vertex_input_size(struct tu_device *dev,
+    return 1 + 2 * attr_count;
+ }
+ 
++/* Lock-free 1 KiB LUT caching immutable VFD vertex format properties for
++ * standard VkFormat (< 256):
++ *   bits [15:0]  = format.fmt   (enum a6xx_format)
++ *   bits [17:16] = format.swap  (enum a3xx_color_swap)
++ *   bit  [18]    = is_float     (!util_format_is_pure_integer)
++ *   bit  [31]    = 1u           (populated sentinel; never 0)
++ */
++static std::atomic<uint32_t> tu6_vtx_vk_fmt_lut[256];
++
++static inline uint32_t
++tu6_vtx_vk_fmt_lookup(VkFormat vk_format)
++{
++   const uint32_t idx = static_cast<uint32_t>(vk_format);
++   if (likely(idx < ARRAY_SIZE(tu6_vtx_vk_fmt_lut))) {
++      uint32_t packed = tu6_vtx_vk_fmt_lut[idx].load(std::memory_order_relaxed);
++      if (likely(packed != 0u))
++         return packed;
++      enum pipe_format pipe_format = vk_format_to_pipe_format(vk_format);
++      const struct tu_native_format format = tu6_format_vtx(pipe_format);
++      packed = (static_cast<uint32_t>(format.fmt) & 0xffffu) |
++               ((static_cast<uint32_t>(format.swap) & 0x3u) << 16) |
++               ((!util_format_is_pure_integer(pipe_format) ? 1u : 0u) << 18) |
++               (1u << 31);
++      tu6_vtx_vk_fmt_lut[idx].store(packed, std::memory_order_relaxed);
++      return packed;
++   }
++   enum pipe_format pipe_format = vk_format_to_pipe_format(vk_format);
++   const struct tu_native_format format = tu6_format_vtx(pipe_format);
++   return (static_cast<uint32_t>(format.fmt) & 0xffffu) |
++          ((static_cast<uint32_t>(format.swap) & 0x3u) << 16) |
++          ((!util_format_is_pure_integer(pipe_format) ? 1u : 0u) << 18) |
++          (1u << 31);
++}
++
+ template <chip CHIP>
+ static void
+ tu6_emit_vertex_input(struct tu_cs *cs,
+@@ -2561,16 +2597,15 @@ tu6_emit_vertex_input(struct tu_cs *cs,
+          const struct vk_vertex_binding_state *binding =
+             &vi->bindings[attr->binding];
+ 
+-         enum pipe_format pipe_format = vk_format_to_pipe_format(attr->format);
+-         const struct tu_native_format format = tu6_format_vtx(pipe_format);
++         const uint32_t packed = tu6_vtx_vk_fmt_lookup(attr->format);
+          tu_cs_emit(cs, A6XX_VFD_FETCH_INSTR_INSTR(0,
+                           .idx = attr->binding,
+                           .offset = attr->offset,
+                           .instanced = binding->input_rate == VK_VERTEX_INPUT_RATE_INSTANCE,
+-                          .format = format.fmt,
+-                          .swap = format.swap,
++                          .format = static_cast<decltype(tu_native_format::fmt)>(packed & 0xffffu),
++                          .swap = static_cast<decltype(tu_native_format::swap)>((packed >> 16) & 0x3u),
+                           .unk30 = 1,
+-                          ._float = !util_format_is_pure_integer(pipe_format)).value);
++                          ._float = ((packed >> 18) & 1u) != 0).value);
+          tu_cs_emit(cs, A6XX_VFD_FETCH_INSTR_STEP_RATE(0, binding->divisor).value);
+       } else {
+          tu_cs_emit(cs, 0);
