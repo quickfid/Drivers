@@ -874,5 +874,25 @@
     "ru": "Фикс выхода потоков из цикла subgroup scan (subgroupExclusiveAdd и др.) в конце ветки if в ir3_legalize/opt_jump(): сохраняет точку реконвергенции (jp), чтобы вышедшие потоки не засыпали навсегда (автор davdxpx / peanuts-turnip)",
     "added_after": "1.1.16",
     "kind": "render"
+  },
+  {
+    "file": "a730/0067-tu-descriptor-buffer-null-set-layout.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu: skip VK_NULL_HANDLE set layout slots in tu_set_descriptor_buffer_offsets() to fix crash with VK_PIPELINE_LAYOUT_CREATE_INDEPENDENT_SETS_BIT_EXT (Mesa 102f3da1, Vamsi Chitta / Qualcomm)",
+    "ru": "Фикс краша (segfault) в CmdSetDescriptorBufferOffsetsEXT при пустом слоте VK_NULL_HANDLE в pipeline layout с INDEPENDENT_SETS (Mesa 102f3da1, автор Vamsi Chitta / Qualcomm)",
+    "added_after": "1.1.16",
+    "kind": "stable"
+  },
+  {
+    "file": "a730/0068-tu-weak-device-pipeline-cache-mr47886.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu: use weak references for the implicit device pipeline cache so destroyed pipelines do not retain unused shaders in RAM (Mesa MR !47886, Artem Peshkov & airidosas252)",
+    "ru": "Слабые ссылки (weak_ref) для неявного кэша пайплайнов устройства — уничтоженные пайплайны больше не удерживают неиспользуемые шейдеры в ОЗУ до закрытия устройства (Mesa MR !47886, авторы Artem Peshkov и airidosas252)",
+    "added_after": "1.1.16",
+    "kind": "stable"
   }
 ]

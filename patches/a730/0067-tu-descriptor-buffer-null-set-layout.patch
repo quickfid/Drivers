@@ -1,0 +1,37 @@
+From 102f3da186691c97fe5b5bfab0092b6d3cd73c69 Mon Sep 17 00:00:00 2001
+From: Vamsi Chitta <vamschit@qti.qualcomm.com>
+Date: Mon, 28 Dec 2026 17:14:56 +0530
+Subject: [PATCH] tu: Fix null set layout crash in
+ CmdSetDescriptorBufferOffsetsEXT
+
+When a pipeline layout is created with VK_PIPELINE_LAYOUT_CREATE_INDEPENDENT_SETS_BIT_EXT,
+some set layout slots can be VK_NULL_HANDLE. tu_set_descriptor_buffer_offsets() does
+not account for null set layouts, causing a segfault when accessing has_inline_uniforms.
+
+Skip iterations where the set layout is null, matching the existing
+null guards in tu_bind_descriptor_sets.
+
+Fixes:
+ dEQP-VK.binding_model.descriptor_buffer.traditional_buffer.null_set_layout.fast_linked_library_bind_null_set
+ dEQP-VK.binding_model.descriptor_buffer.traditional_buffer.null_set_layout.monolithic_bind_null_set
+ dEQP-VK.binding_model.descriptor_buffer.traditional_buffer.null_set_layout.pipeline_library_bind_null_set
+
+Signed-off-by: Vamsi Chitta <vamschit@qti.qualcomm.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/47819>
+---
+ src/freedreno/vulkan/tu_cmd_buffer.cc | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -5425,6 +5425,9 @@ tu_set_descriptor_buffer_offsets(
+       unsigned idx = i + info->firstSet;
+       struct tu_descriptor_set_layout *set_layout = layout->set[idx].layout;
+ 
++      if (!set_layout)
++         continue;
++
+       descriptors_state->set_iova[idx] =
+          (cmd->state.descriptor_buffer_iova[info->pBufferIndices[i]] +
+           info->pOffsets[i]) |
