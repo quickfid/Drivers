@@ -126,7 +126,7 @@ jobs:
           PAT='function control flow change detected|profile data may be out of date'
           STALE_COUNT=$(grep -cE "$PAT" build.log || true)
           echo "PGO hash-mismatch warnings (${{ matrix.variant }}): $STALE_COUNT" | tee -a "$GITHUB_STEP_SUMMARY"
-          HOT_STALE=$(grep -E "$PAT" build.log | grep -E 'tu6_draw_common|tu_CmdDraw|tu_CmdBind|tu_push_descriptor_set|tu_update_descriptor_sets|kgsl_queue_submit|tu_emit_subpass_begin|tu_reset_cmd_buffer|tu6_emit_vs_params|tu6_emit_vertex_input|get_optimal_mode' || true)
+          HOT_STALE=$(grep -E "$PAT" build.log | grep -E 'tu6_draw_common|tu_CmdDraw|tu_CmdBind|tu_push_descriptor_set|tu_CmdPushDescriptorSetKHR|tu_update_descriptor_sets|kgsl_queue_submit|tu_emit_subpass_begin|tu_reset_cmd_buffer|tu6_emit_vs_params|tu6_emit_vertex_input|get_optimal_mode|tu_cs_alloc|tu_cs_reserve_space|tu_cs_begin_sub_stream_aligned|vk_dynamic_graphics_state_copy' || true)
           if [ -n "$HOT_STALE" ]; then
             echo "::error::Stale PGO profile detected in hot functions:"
             echo "$HOT_STALE"
