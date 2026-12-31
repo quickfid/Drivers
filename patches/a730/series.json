@@ -894,5 +894,15 @@
     "ru": "Слабые ссылки (weak_ref) для неявного кэша пайплайнов устройства — уничтоженные пайплайны больше не удерживают неиспользуемые шейдеры в ОЗУ до закрытия устройства (Mesa MR !47886, авторы Artem Peshkov и airidosas252)",
     "added_after": "1.1.16",
     "kind": "stable"
+  },
+  {
+    "file": "a730/0069-tu-kgsl-avoid-4gb-ib-rollover-mr47741.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu/kgsl: avoid 4 GiB IOVA rollover for all executable IB1/IB2 command streams (TU_BO_ALLOC_FORCE_32BIT) to prevent preemption resume GPU hangs, and fix sparse BO leaks on map/info failures (Mesa MR !47741, Danylo Piliaiev / Igalia)",
+    "ru": "Защита всех исполняемых командных буферов (IB1 и IB2) от пересечения 4 ГБ границы адреса GPU при preemption на KGSL (TU_BO_ALLOC_FORCE_32BIT) + фикс утечек BO при ошибках sparse-маппинга (Mesa MR !47741, автор Danylo Piliaiev / Igalia)",
+    "added_after": "1.1.16",
+    "kind": "stable"
   }
 ]
