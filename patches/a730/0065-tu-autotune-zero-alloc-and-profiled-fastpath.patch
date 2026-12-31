@@ -1,49 +1,27 @@
 From: Turnip A730 <quickfid@users.noreply.github.com>
-Subject: [PATCH] tu/autotune: WFI-accurate DCVS-invariant PROFILED default, 5 Mesa bug fixes, and zero-alloc batch reuse
+Subject: [PATCH] tu/autotune: 5 Mesa bug fixes, zero-alloc batch reuse, and opt-in WFI-accurate DCVS-invariant PROFILED
 
-Replace Mesa's blind BANDWIDTH default with a WFI-accurate, KGSL DCVS-invariant
-pairwise PROFILED autotuner (preserving drirc prefer_sysmem for DXVK/vkd3d and
-TU_AUTOTUNE_ALGO=bandwidth override) while fixing 5 real bugs in tu_autotune:
+Keep BANDWIDTH as the safe default algorithm (avoiding BotW SYSMEM rendering
+glitches and startup probing stalls) while retaining all 5 real Mesa tu_autotune
+bug fixes, zero-alloc batch reuse, and the upgraded opt-in TU_AUTOTUNE_ALGO=profiled:
 
-  1. Fix SYSMEM timestamp bias: tu6_sysmem_render_end() lacks a WFI before
-     end_renderpass() whereas GMEM emits WFI per tile, causing stock PROFILED
-     to compare GMEM GPU execution against SYSMEM CP enqueue time. Emit WFI
-     around probed timestamps only during the brief probing window (0 WFIs
-     once locked).
-  2. Fix Adreno 730 (has_event_write_sample_count == false) unsigned underflow
+  1. Fix Adreno 730 (has_event_write_sample_count == false) unsigned underflow
      in get_samples_passed() when preempted between tiles (samples_end <
-     samples_start wrapped to ~4.29B samples).
-  3. Fix division-by-zero / NaN UB in adaptive_average::get() and guard
+     samples_start wrapped to ~4.29B samples and poisoned BANDWIDTH).
+  2. Fix division-by-zero / NaN UB in adaptive_average::get() and guard
      against map == nullptr / unexecuted RP timestamps / >50ms preemption spikes.
-  4. Make PROFILED gaming-grade and DCVS-immune:
-     - Staggered probing (max 4 RPs per 16ms window; unprobed passes use
-       bandwidth heuristic without polluting rp_histories -> zero warmup stutter).
-     - Strict alternating GMEM/SYSMEM consecutive frames with bounded scale-
-       invariant pairwise score ((S - G) * 1000) / (S + G) that cancels out
-       KGSL DCVS GPU clock scaling and rejects mid-pair frequency jumps.
-     - Fast guaranteed lock in 6-10 pairs with power-aware GMEM tie-breaker
-       (keeps >=8-draw overdraw inside 2 MB on-chip SRAM instead of LPDDR5).
-     - Zero steady-state overhead once locked (0 BOs, 0 WFIs, 0 timestamps,
-       0 ZPASS_DONE stalls, 0 fence_cs submits, 100% batch reuse).
-     - Generation-stamped lock-free auto-unlock when drawcall_count shifts
-       > 2x + 8 for 4 consecutive frames.
-  5. Fix hot-pass eviction in reap_old_rp_histories() via zero-syscall
+  3. Fix hot-pass eviction in reap_old_rp_histories() via zero-syscall
      cached_now_ns refresh, and keep 16-slot inline RP map + unsubmitted
      rp_entry_batch in-place reuse (~240 fewer malloc/free per frame).
+  4. Fix SYSMEM timestamp bias (WFI around probed timestamps) and upgrade
+     opt-in TU_AUTOTUNE_ALGO=profiled with DCVS-invariant pairwise scoring,
+     staggered warmup (defaulting unprobed passes safely to GMEM), fast lock,
+     generation-stamped auto-unlock, and zero steady-state overhead.
 ---
 diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
 index 3690073..b6cc30a 100644
 --- a/src/freedreno/vulkan/tu_autotune.cc
 +++ b/src/freedreno/vulkan/tu_autotune.cc
-@@ -94,7 +94,7 @@ enum class tu_autotune::algorithm : uint8_t {
-    PREFER_SYSMEM = 3, /* Always use SYSMEM unless we have strong evidence that GMEM is better. */
-    PREFER_GMEM = 4,   /* Always use GMEM unless we have strong evidence that SYSMEM is better. */
- 
--   DEFAULT = BANDWIDTH, /* Default algorithm, used if no other is specified. */
-+   DEFAULT = PROFILED, /* Default algorithm, used if no other is specified. */
- };
- 
- /* Modifier flags, these modify the behavior of the autotuner in a user-defined way. */
 @@ -525,9 +525,14 @@ struct tu_autotune::rp_entry {
     bool sysmem;
     uint32_t tile_count;
@@ -823,7 +801,7 @@ index 3690073..b6cc30a 100644
           }
        }
 +      if (budget_exhausted)
-+         return bw_prefer_gmem() ? render_mode::GMEM : render_mode::SYSMEM;
++         return render_mode::GMEM;
 +
        if (sample_handle) {
           rp_history &h = *sample_handle;

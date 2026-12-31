@@ -1,6 +1,6 @@
 # Turnip A730
 
-👉 **[Download Latest Release — Turnip A730 v1.1.14](https://github.com/quickfid/Drivers/releases/latest)**
+👉 **[Download Latest Release — Turnip A730 v1.1.15](https://github.com/quickfid/Drivers/releases/latest)**
 
 <details open>
 <summary><b>🇷🇺 Русский</b></summary>
@@ -19,10 +19,10 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 | Файл | LTO | PGO | Для каких устройств и задач |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.14.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(свежий 3-игровой PGO: BotW + Mario + Luigi's Mansion 3, 1.31 млрд счётчиков)* |
-| **`Turnip-A730-v1.1.14-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.14-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
-| **`Turnip-A730-v1.1.14-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
+| **`Turnip-A730-v1.1.15.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(свежий 3-игровой PGO: BotW + Mario + Luigi's Mansion 3, 1.31 млрд счётчиков)* |
+| **`Turnip-A730-v1.1.15-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.15-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
+| **`Turnip-A730-v1.1.15-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
 > Не поддерживаются: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(нет `ARMv8.5-A`)* и **SD 8 Elite** *(Adreno 830)*.
 
@@ -55,17 +55,11 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 | **Полный цикл кадра (`p90`)** | `16.30–16.95 мс` | **`15.80 мс` (-0.50…1.15 мс)** |
 | **Среднее потребление / пик SoC** | — | **`3.28 Вт` / `64 °C`** *(0% троттлинга)* |
 
-### Что нового в `v1.1.14` («WFI-Accurate DCVS-Invariant GPU Autotuner & Regression Cleanup»)
+### Что нового в `v1.1.15` («Clean BANDWIDTH Default, 5 Autotune Bug Fixes & Regression Cleanup»)
 
-- **Игровой DCVS-инвариантный автотюнер `GMEM/SYSMEM` по умолчанию (`0065`, `tu_autotune.h/cc` — Turnip A730):**
-  - **Фикс бага Mesa `PROFILED` (`tu6_sysmem_render_end`):** раньше `SYSMEM` снимал `CP_ALWAYS_ON_COUNTER` без `WFI` (мерил очередь CP вместо реальной работы RB/SP) и перекашивал выбор в `SYSMEM`. Теперь `WFI` ставится вокруг замеров **только в коротком окне профилирования**, честно сравнивая `GMEM` и `SYSMEM` на кремнии Adreno 730.
-  - **Иммунитет к KGSL DCVS:** строго парное чередование `GMEM → SYSMEM` на соседних кадрах + масштабно-инвариантный скор `((S - G) * 1000) / (S + G)` (частота GPU сокращается) + отсечка скачков частоты и preemption-спайков `> 50 мс`.
-  - **Плавный staggered-прогрев (≤4 пасса за 16 мс) + быстрый лок:** гарантированный лок за 6–10 пар (~0.4–0.7 с на группу) с энергоэффективным tie-breaker в **GMEM** (2 МБ SRAM на кристалле вместо LPDDR5 при `≥ 8 draws`).
-  - **Ноль оверхеда после прогрева (99.9% игры):** 0 `BO`, 0 `WFI`, 0 `CP_REG_TO_MEM`, **0 `ZPASS_DONE`-столлов в GPU**, 0 лишних `fence_cs` сабмитов + 16-слотовая inline-таблица и переиспользование `rp_entry_batch`. Потокобезопасный авто-unlock при смене сцены (`> 2× + 8 draws` на 4 кадра подряд).
-  - **Ещё 4 фикса багов Mesa:** underflow `samples_end - samples_start` на A730 при прерывании между тайлами, деление на ноль в `adaptive_average::get()`, защита от `map == nullptr` и вытеснения горячих проходов в `reap_old_rp_histories()` (zero-syscall refresh `last_use_ts`). DXVK/vkd3d сохраняют свой `drirc prefer_sysmem`; ручной откат: `TU_AUTOTUNE_ALGO=bandwidth`.
-- **Удалены доказанные регрессы `0060` и `0066`:**
-  - Убран `0060` (`tu_update_descriptor_sets`) — ломал PGO CFG `v1.1.9` и замедлял `push descriptors` на `+12.7%` (100% PGO-матч возвращён).
-  - Убран `0066` (dead FS MRT strip) — раздувал кэш пайплайнов на `+64 КБ` без выигрыша GPU.
+- **Возврат стабильного `BANDWIDTH` по умолчанию (`0065`, `tu_autotune.h/cc` — Turnip A730):** убраны стартовые 20–30-секундные артефакты освещения и просадки из-за `PROFILED` по умолчанию в `v1.1.14`; `BANDWIDTH` снова работает «из коробки», а WFI-точный `PROFILED` (с безопасным GMEM-фоллбеком в очереди) оставлен опциональным через `TU_AUTOTUNE_ALGO=profiled`.
+- **Сохранены все 5 фиксов багов Mesa в `tu_autotune` + Zero-Alloc (`0065`):** фикс underflow `samples_end < samples_start` на Adreno 730 (защищает `BANDWIDTH` от ложных `~4.29B` сэмплов при preemption), фикс деления на ноль в `adaptive_average::get()`, защита от `map == nullptr`, zero-syscall `cached_now_ns` refresh в `reap_old_rp_histories()`, 16-слотовая inline-таблица и переиспользование несабмиченных `rp_entry_batch`.
+- **Сохранена чистка доказанных регрессов `0060` и `0066`:** возвращён 100% PGO-матч `v1.1.9` на `tu_update_descriptor_sets` (`push descriptors`) и чистый кэш пайплайнов без `+64 КБ` расщепления.
 
 ### Что было добавлено в `v1.1.13` («Universal Tiling, Zero-Alloc Autotune & Dead FS Output Pack»)
 
@@ -167,7 +161,7 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
   - Опциональный фикс `TU_UBO_SUBVEC4_LDC=1` *(по умолчанию выкл; с собственным ключом кэша шейдеров; исправляет артефакты «8-рядной лесенки» в Pokémon S/V без нагрузки на остальные игры)*.
 - **KGSL и 2 МБ GMEM:**
   - Lock-free 64-битный userspace-кэш завершённых GPU timestamps, zero-alloc TLS `vkQueueSubmit` с `kgsl_submit_reset()`, 0/1-wait fast-path в `kgsl_syncobj_merge`, приоритет KGSL 5 + контекстный `PWR_CONSTRAINT=2`, стартовые 64 КБ для `cmd->cs`/`draw_cs` (32 КБ для `sub_cs`).
-  - WFI-точный DCVS-инвариантный автотюнер `PROFILED` (`0065`) для 2 МБ GMEM Adreno 730: честный парный замер `GMEM` vs `SYSMEM` с плавным прогревом и 0% оверхеда (`0 ZPASS_DONE`, `0 WFI`, `0 BO`) после лока (ручной откат: `TU_AUTOTUNE_ALGO=bandwidth`).
+  - Тюнинг автотюнера `BANDWIDTH` под 2 МБ GMEM Adreno 730: 15% гистерезис с 2-кадровым подтверждением, прореживание замеров 1 из 8 кадров, фикс A730 underflow счётчика сэмплов, 16-слотовая inline-таблица и переиспользование batch (`0058`, `0065`); опционально доступен WFI-точный `TU_AUTOTUNE_ALGO=profiled`.
 - **Сборка и профилирование:**
   - Full LTO (`ARMv8.5-A` / `Cortex-A710`) + `Machine Function Splitting` + свежий линейный мульти-игровой PGO (`100%` совпадение всех горячих функций).
 
@@ -208,10 +202,10 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 | File | LTO | PGO | Best For |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.14.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh 3-game PGO: BotW + Mario + Luigi's Mansion 3, 1.31B counts)* |
-| **`Turnip-A730-v1.1.14-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.14-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
-| **`Turnip-A730-v1.1.14-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
+| **`Turnip-A730-v1.1.15.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh 3-game PGO: BotW + Mario + Luigi's Mansion 3, 1.31B counts)* |
+| **`Turnip-A730-v1.1.15-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.15-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
+| **`Turnip-A730-v1.1.15-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
 
 > Not supported: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(no `ARMv8.5-A`)* and **SD 8 Elite** *(Adreno 830)*.
 
@@ -244,17 +238,11 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 | **Full frame pipeline (`p90`)** | `16.30–16.95 ms` | **`15.80 ms` (-0.50–1.15 ms)** |
 | **Average power / peak SoC** | — | **`3.28 W` / `64 °C`** *(0% throttling)* |
 
-### What's New in `v1.1.14` ("WFI-Accurate DCVS-Invariant GPU Autotuner & Regression Cleanup")
+### What's New in `v1.1.15` ("Clean BANDWIDTH Default, 5 Autotune Bug Fixes & Regression Cleanup")
 
-- **WFI-Accurate, DCVS-Invariant Gaming `PROFILED` Autotuner by Default (`0065`, `tu_autotune.h/cc` — Turnip A730):**
-  - **Fixes critical Mesa `PROFILED` bug (`tu6_sysmem_render_end`):** Upstream `SYSMEM` sampled `CP_ALWAYS_ON_COUNTER` without a `WFI` (measuring CP enqueue time instead of real RB/SP execution), biasing decisions toward `SYSMEM`. Now emits `WFI` around timestamp brackets **only while probing**, comparing `GMEM` vs `SYSMEM` 1:1 on real Adreno 730 silicon.
-  - **KGSL DCVS immunity:** Strictly alternating consecutive `GMEM → SYSMEM` frames + scale-invariant pairwise score `((S - G) * 1000) / (S + G)` (GPU frequency cancels out mathematically) + mid-pair clock-jump and `> 50 ms` preemption-spike rejection.
-  - **Staggered warmup (`≤4` passes per 16 ms) + fast guaranteed lock:** Locks in 6–10 pairs (~0.4–0.7 s per group) with a power-aware **GMEM** tie-breaker (on-die 2 MiB SRAM over LPDDR5 when `≥ 8 draws`).
-  - **Zero steady-state overhead (99.9% of gameplay):** 0 BO allocations, 0 `WFI`, 0 `CP_REG_TO_MEM`, **0 `ZPASS_DONE` GPU stalls**, 0 extra `fence_cs` submits, plus 16-slot inline L1D table and unsubmitted `rp_entry_batch` reuse. Lock-free generation-stamped scene-change auto-unlock (`> 2× + 8 draws` for 4 consecutive frames).
-  - **4 additional Mesa bug fixes:** Adreno 730 `samples_end < samples_start` preemption underflow (also hardens `TU_AUTOTUNE_ALGO=bandwidth`), `adaptive_average::get()` divide-by-zero, `map == nullptr` guard, and zero-syscall `last_use_ts` refresh so `reap_old_rp_histories()` never evicts hot locked passes. DXVK/vkd3d preserve `drirc prefer_sysmem`; manual fallback: `TU_AUTOTUNE_ALGO=bandwidth`.
-- **Removed proven regressions `0060` & `0066`:**
-  - Dropped `0060` (`tu_update_descriptor_sets`) — altered hot-function CFG on top of `v1.1.9` PGO and slowed `push descriptors` by `+12.7%` (100% PGO match restored).
-  - Dropped `0066` (dead FS MRT strip) — split pipeline cache by `+64 KiB` with zero measurable GPU gain.
+- **Restored Safe `BANDWIDTH` Default (`0065`, `tu_autotune.h/cc` — Turnip A730):** Eliminates the 20–30s startup lighting artifacts and probing stalls caused by making `PROFILED` default in `v1.1.14`. `BANDWIDTH` is once again default out of the box, while the upgraded WFI-accurate `PROFILED` (with safe GMEM queue fallback) remains strictly opt-in via `TU_AUTOTUNE_ALGO=profiled`.
+- **Retains all 5 Mesa `tu_autotune` bug fixes + Zero-Alloc (`0065`):** Fixes Adreno 730 `samples_end < samples_start` preemption underflow (directly protecting `BANDWIDTH` from ~4.29B sample poisoning), `adaptive_average::get()` divide-by-zero, `map == nullptr` guard, zero-syscall `cached_now_ns` refresh in `reap_old_rp_histories()`, 16-slot inline RP map, and unsubmitted `rp_entry_batch` reuse.
+- **Retains removal of regressive `0060` & `0066`:** Restores 100% `v1.1.9` PGO match on `tu_update_descriptor_sets` (`push descriptors`) and eliminates `+64 KiB` pipeline cache bloat.
 
 ### Added in `v1.1.13` ("Universal Tiling")
 

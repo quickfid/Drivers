@@ -860,9 +860,9 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu/autotune: WFI-accurate DCVS-invariant pairwise PROFILED default (staggered 4/16ms warmup, fast 6-10 pair lock, power-aware GMEM tie-breaker, generation-stamped scene-change auto-unlock, zero steady-state BO/WFI/ZPASS_DONE/fence_cs overhead), inline 16-slot RP map + batch reuse, zero-syscall last_use_ts refresh, plus fixes for A730 preemption sample underflow, SYSMEM timestamp bias, map==NULL, and div-by-zero (Turnip A730)",
-    "ru": "Игровой DCVS-инвариантный автотюнер GMEM/SYSMEM (WFI-точные парные замеры без перекоса в SYSMEM, плавный staggered-прогрев макс. 4 прохода/16мс, быстрый lock за 6–10 пар, энергоэффективный выбор GMEM при паритете, авто-unlock по generation при смене сцены, 0 BO / 0 WFI / 0 ZPASS_DONE / 0 fence_cs после лока) + фиксы 5 багов Mesa (A730 underflow счётчика сэмплов, div-by-zero, map==NULL, вытеснение горячих проходов) + 16-слотовая inline-таблица и переиспользование batch (автор Turnip A730)",
-    "added_after": "1.1.13",
+    "summary": "tu/autotune: keep safe BANDWIDTH default while fixing 5 Mesa bugs (A730 preemption sample underflow, SYSMEM timestamp bias, div-by-zero, map==NULL, hot-pass eviction via zero-syscall last_use_ts), adding 16-slot inline RP map + batch reuse, and upgrading opt-in TU_AUTOTUNE_ALGO=profiled (Turnip A730)",
+    "ru": "Сохранение стабильного BANDWIDTH по умолчанию + 5 фиксов багов Mesa в tu_autotune (A730 underflow счётчика сэмплов при preemption, div-by-zero, map==NULL, вытеснение горячих проходов через zero-syscall last_use_ts, SYSMEM WFI-перекос) + 16-слотовая inline-таблица и переиспользование batch + улучшенный опциональный TU_AUTOTUNE_ALGO=profiled (автор Turnip A730)",
+    "added_after": "1.1.14",
     "kind": "perf"
   }
 ]
