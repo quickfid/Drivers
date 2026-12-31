@@ -924,5 +924,15 @@
     "ru": "Быстрый пропуск веток в vk_dynamic_graphics_state_copy(): кэширование src->set[0..2] в регистрах (без повторных чтений из памяти из-за aliasing), мгновенный выход при пустой маске с сохранением rasterization_order_access, 5 16-битных масок-фильтров с STATIC_ASSERT и объединение повторных проверок RS_DEPTH_BIAS_FACTORS / RS_LINE_STIPPLE / FSR (автор Turnip A730)",
     "added_after": "1.1.16",
     "kind": "perf"
+  },
+  {
+    "file": "a730/0072-tu-direct-push-descriptor-and-fast-writer.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu: implement direct tu_CmdPushDescriptorSetKHR (bypassing vk_common/CmdPushDescriptorSet2KHR wrappers) and hoist descriptorType/stride/sampler invariants + NEON memset fast loops in tu_update_descriptor_sets (Turnip A730)",
+    "ru": "Прямой вход tu_CmdPushDescriptorSetKHR (в обход двух обёрток vk_common_CmdPushDescriptorSetKHR -> tu_CmdPushDescriptorSet2KHR) + вынос switch/stride/override_set/!samplers из циклов tu_update_descriptor_sets, прямой write_ubo_descriptor без промежуточной структуры и NEON memset вместо скалярного обнуления для UBO/CombinedImageSampler (автор Turnip A730)",
+    "added_after": "1.1.16",
+    "kind": "perf"
   }
 ]
