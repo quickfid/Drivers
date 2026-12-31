@@ -1,58 +1,40 @@
 From: Turnip A730 <quickfid@users.noreply.github.com>
-Subject: [PATCH] tu/autotune: 5 Mesa bug fixes, zero-alloc batch reuse, and opt-in WFI-accurate DCVS-invariant PROFILED
+Subject: [PATCH] tu/autotune: zero-syscall submit reap, adaptive 1-in-64 BANDWIDTH backoff, A730 underflow/null fixes, and dense zero-alloc batch reuse
 
-Keep BANDWIDTH as the safe default algorithm (avoiding BotW SYSMEM rendering
-glitches and startup probing stalls) while retaining all 5 real Mesa tu_autotune
-bug fixes, zero-alloc batch reuse, and the upgraded opt-in TU_AUTOTUNE_ALGO=profiled:
+Eliminate all steady-state CPU/GPU overhead and false sharing in tu_autotune
+while keeping BANDWIDTH as the safe default:
 
-  1. Fix Adreno 730 (has_event_write_sample_count == false) unsigned underflow
-     in get_samples_passed() when preempted between tiles (samples_end <
-     samples_start wrapped to ~4.29B samples and poisoned BANDWIDTH).
-  2. Fix division-by-zero / NaN UB in adaptive_average::get() and guard
-     against map == nullptr / unexecuted RP timestamps / >50ms preemption spikes.
-  3. Fix hot-pass eviction in reap_old_rp_histories() via zero-syscall
-     cached_now_ns refresh, and keep 16-slot inline RP map + unsubmitted
-     rp_entry_batch in-place reuse (~240 fewer malloc/free per frame).
-  4. Fix SYSMEM timestamp bias (WFI around probed timestamps) and upgrade
-     opt-in TU_AUTOTUNE_ALGO=profiled with DCVS-invariant pairwise scoring,
-     staggered warmup (defaulting unprobed passes safely to GMEM), fast lock,
-     generation-stamped auto-unlock, and zero steady-state overhead.
+  1. Eliminate clock_gettime() on 99.9% of vkQueueSubmit calls (~840/sec):
+     gate reap_old_rp_histories() to 1-in-1024 submits (~1.2s) and refresh
+     cached_now_ns on a dedicated alignas(64) cache line away from rp_mutex.
+  2. Adaptive steady-state BANDWIDTH sampling backoff (1/8 -> 1/64 after 64
+     frames, waking immediately if drawcall_count shifts >2x + 8): cuts
+     Adreno 730 ZPASS_DONE GPU stalls, BO suballocs, and extra fence_cs IBs
+     by 87.5% with zero visual risk.
+  3. Fix Adreno 730 (has_event_write_sample_count == false) unsigned underflow
+     in get_samples_passed() on tile preemption (samples_end < samples_start),
+     adaptive_average::get() divide-by-zero, map == nullptr guards, and hot-pass
+     eviction via zero-syscall cached_now_ns refresh of last_use_ts.
+  4. Replace heap std::unordered_map all_renderpasses with a cache-dense 16-slot
+     inline_hashes/inline_counts table + lazy overflow_rps and reuse unsubmitted
+     rp_entry_batch in-place in cmd_buf_ctx::reset() (~240 fewer malloc/free/frame).
 ---
 diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
-index 3690073..b6cc30a 100644
 --- a/src/freedreno/vulkan/tu_autotune.cc
 +++ b/src/freedreno/vulkan/tu_autotune.cc
-@@ -525,9 +525,14 @@ struct tu_autotune::rp_entry {
-    bool sysmem;
-    uint32_t tile_count;
-    uint32_t draw_count;
--
--   rp_entry(struct tu_device *device, rp_history_handle &&history, config_t config, uint32_t draw_count)
--       : device(device), map(nullptr), history(std::move(history)), config(config), draw_count(draw_count)
-+   uint32_t generation;
-+   bool bw_prefers_gmem;
-+
-+   rp_entry(struct tu_device *device, rp_history_handle &&history, config_t config,
-+            uint32_t draw_count, uint32_t generation = 0, bool bw_prefers_gmem = true)
-+       : device(device), map(nullptr), history(std::move(history)), config(config),
-+         sysmem(false), tile_count(0), draw_count(draw_count),
-+         generation(generation), bw_prefers_gmem(bw_prefers_gmem)
-    {
-    }
+@@ -578,6 +578,11 @@
  
-@@ -545,6 +550,11 @@ struct tu_autotune::rp_entry {
-    rp_entry(rp_entry &&) = delete;
-    rp_entry &operator=(rp_entry &&) = delete;
+    /** Samples-Passed Metric **/
  
 +   bool has_gpu_data() const
 +   {
 +      return map != nullptr;
 +   }
 +
-    void allocate(bool sysmem, uint32_t tile_count)
-    {
-       this->sysmem = sysmem;
-@@ -587,12 +597,20 @@ struct tu_autotune::rp_entry {
+    /* A GMEM pass can be preempted between tiles, and the sample counter doesn't carry its count over the switch, so
+     * a pair of events around the whole pass can count too few samples or end below its start. Where the events can
+     * accumulate, each tile counts its own samples instead.
+@@ -587,12 +592,20 @@
        return !sysmem && device->physical_device->info->props.has_event_write_sample_count;
     }
  
@@ -60,53 +42,40 @@ index 3690073..b6cc30a 100644
 +   std::optional<uint64_t> get_samples_passed()
     {
        assert(config.test(metric_flag::SAMPLES));
-+      if (!map)
++      if (unlikely(!map))
 +         return std::nullopt;
        rp_gpu_data &gpu = get_gpu_data();
        if (samples_per_tile())
           return gpu.samples_accum;
-+      /* On GPUs without has_event_write_sample_count (e.g. Adreno 730 / a7xx_gen1),
++      /* On GPUs without has_event_write_sample_count (Adreno 730 / a7xx_gen1),
 +       * preemption between tiles can reset the sample counter so samples_end < samples_start.
 +       * Reject underflowed captures instead of wrapping to ~4B samples and poisoning BANDWIDTH.
 +       */
-+      if (gpu.samples_end < gpu.samples_start)
++      if (unlikely(gpu.samples_end < gpu.samples_start))
 +         return std::nullopt;
        return gpu.samples_end - gpu.samples_start;
     }
  
-@@ -659,11 +677,25 @@ struct tu_autotune::rp_entry {
- 
-    /** RP/Tile Timestamp Metric **/
- 
--   uint64_t get_rp_duration()
-+   std::optional<uint64_t> get_rp_duration()
+@@ -662,8 +675,13 @@
+    uint64_t get_rp_duration()
     {
        assert(config.test(metric_flag::TS));
-+      if (!map)
-+         return std::nullopt;
++      if (unlikely(!map))
++         return 0;
        rp_gpu_data &gpu = get_gpu_data();
 -      return (gpu.ts_end - gpu.ts_start) + (gpu.ts_binning_end - gpu.ts_binning_start);
-+      if (gpu.ts_start == 0 || gpu.ts_end <= gpu.ts_start)
-+         return std::nullopt;
-+      uint64_t dur = gpu.ts_end - gpu.ts_start;
-+      if (gpu.ts_binning_start != 0 || gpu.ts_binning_end != 0) {
-+         if (gpu.ts_binning_start == 0 || gpu.ts_binning_end < gpu.ts_binning_start)
-+            return std::nullopt;
++      uint64_t dur = (gpu.ts_end > gpu.ts_start) ? (gpu.ts_end - gpu.ts_start) : 0;
++      if (gpu.ts_binning_end > gpu.ts_binning_start)
 +         dur += (gpu.ts_binning_end - gpu.ts_binning_start);
-+      }
-+      /* Reject anomalous preemption-stalled captures (> 50 ms). */
-+      constexpr uint64_t MAX_VALID_RP_TICKS = 50'000ull * GPU_TICKS_PER_US;
-+      if (dur > MAX_VALID_RP_TICKS)
-+         return std::nullopt;
 +      return dur;
     }
  
     /* The amount of cycles spent in the longest tile. This is used to calculate the average draw duration for
-@@ -672,10 +704,13 @@ struct tu_autotune::rp_entry {
+@@ -672,10 +690,13 @@
     uint64_t get_max_tile_duration()
     {
        assert(config.test(metric_flag::TS_TILE));
-+      if (!map)
++      if (unlikely(!map))
 +         return 0;
        uint64_t max_duration = 0;
        for (uint32_t i = 0; i < tile_count; i++) {
@@ -117,24 +86,21 @@ index 3690073..b6cc30a 100644
        }
        return max_duration;
     }
-@@ -692,21 +727,26 @@ struct tu_autotune::rp_entry {
+@@ -692,21 +713,24 @@
  
     void emit_binning_start(struct tu_cs *cs)
     {
 -      assert(map && bo.iova);
--      if (config.test(metric_flag::TS))
-+      if (!map || !bo.iova)
++      if (unlikely(!map || !bo.iova))
 +         return;
-+      if (config.test(metric_flag::TS)) {
-+         tu_cs_emit_wfi(cs);
+       if (config.test(metric_flag::TS))
           emit_metric_timestamp(cs, bo.iova + offsetof(rp_gpu_data, ts_binning_start));
-+      }
     }
  
     void emit_binning_end(struct tu_cs *cs)
     {
 -      assert(map && bo.iova);
-+      if (!map || !bo.iova)
++      if (unlikely(!map || !bo.iova))
 +         return;
        if (config.test(metric_flag::TS))
           emit_metric_timestamp(cs, bo.iova + offsetof(rp_gpu_data, ts_binning_end));
@@ -143,65 +109,42 @@ index 3690073..b6cc30a 100644
     void emit_rp_start(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
     {
 -      assert(map && bo.iova);
-+      if (!map || !bo.iova)
++      if (unlikely(!map || !bo.iova))
 +         return;
        uint64_t bo_iova = bo.iova;
        if (config.test(metric_flag::SAMPLES)) {
           if (samples_per_tile())
-@@ -715,25 +755,38 @@ struct tu_autotune::rp_entry {
-             emit_metric_samples_start(cmd, cs, bo_iova + offsetof(rp_gpu_data, samples_start));
-       }
- 
--      if (config.test(metric_flag::TS))
-+      if (config.test(metric_flag::TS)) {
-+         /* Drain prior pipelined GPU work before starting the RP timer so both GMEM
-+          * and SYSMEM measure true per-pass execution without cross-pass overlap.
-+          */
-+         tu_cs_emit_wfi(cs);
-          emit_metric_timestamp(cs, bo_iova + offsetof(rp_gpu_data, ts_start));
-+      }
-    }
+@@ -721,7 +745,8 @@
  
     void emit_rp_end(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
     {
 -      assert(map && bo.iova);
-+      if (!map || !bo.iova)
++      if (unlikely(!map || !bo.iova))
 +         return;
        uint64_t bo_iova = bo.iova;
        if (config.test(metric_flag::SAMPLES) && !samples_per_tile())
           emit_metric_samples_end(cmd, cs, bo_iova + offsetof(rp_gpu_data, samples_start),
-                                  bo_iova + offsetof(rp_gpu_data, samples_end));
- 
--      if (config.test(metric_flag::TS))
-+      if (config.test(metric_flag::TS)) {
-+         /* tu6_sysmem_render_end() does not emit a WFI prior to end_renderpass(), whereas
-+          * GMEM tiles emit WFI per tile. Emit WFI here (only during the brief probing window)
-+          * so SYSMEM measures true RB/SP completion instead of CP command-submission time.
-+          */
-+         tu_cs_emit_wfi(cs);
-          emit_metric_timestamp(cs, bo_iova + offsetof(rp_gpu_data, ts_end));
-+      }
-    }
+@@ -733,7 +758,8 @@
  
     void emit_tile_start(struct tu_cmd_buffer *cmd, struct tu_cs *cs, uint32_t tile_index)
     {
 -      assert(map && bo.iova);
-+      if (!map || !bo.iova)
++      if (unlikely(!map || !bo.iova))
 +         return;
        assert(!sysmem);
        assert(tile_index < tile_count);
        if (config.test(metric_flag::SAMPLES) && samples_per_tile())
-@@ -745,7 +798,8 @@ struct tu_autotune::rp_entry {
+@@ -745,7 +771,8 @@
  
     void emit_tile_end(struct tu_cmd_buffer *cmd, struct tu_cs *cs, uint32_t tile_index)
     {
 -      assert(map && bo.iova);
-+      if (!map || !bo.iova)
++      if (unlikely(!map || !bo.iova))
 +         return;
        assert(!sysmem);
        assert(tile_index < tile_count);
        if (config.test(metric_flag::SAMPLES) && samples_per_tile())
-@@ -796,14 +850,51 @@ tu_autotune::rp_batch_preempt_latency::get_gpu_data()
+@@ -796,14 +823,54 @@
  }
  
  tu_autotune::rp_entry_batch::rp_entry_batch(struct tu_device *device, bool track_preempt_latency)
@@ -215,17 +158,20 @@ index 3690073..b6cc30a 100644
 +tu_autotune::rp_entry_batch::lookup_or_record_rp(uint64_t hash, bool record_instance)
 +{
 +   for (uint32_t i = 0; i < inline_rp_count; i++) {
-+      if (inline_rps[i].hash == hash) {
-+         uint32_t count = inline_rps[i].count;
++      if (inline_hashes[i] == hash) {
++         uint32_t count = inline_counts[i];
 +         if (record_instance)
-+            inline_rps[i].count = count + 1;
++            inline_counts[i] = count + 1;
 +         return count;
 +      }
 +   }
 +
-+   if (inline_rp_count < INLINE_RP_CAPACITY) {
-+      if (record_instance)
-+         inline_rps[inline_rp_count++] = { hash, 1 };
++   if (likely(inline_rp_count < INLINE_RP_CAPACITY)) {
++      if (record_instance) {
++         inline_hashes[inline_rp_count] = hash;
++         inline_counts[inline_rp_count] = 1;
++         inline_rp_count++;
++      }
 +      return 0;
 +   }
 +
@@ -255,7 +201,7 @@ index 3690073..b6cc30a 100644
  }
  
  void
-@@ -812,6 +903,7 @@ tu_autotune::rp_entry_batch::assign_fence(uint32_t new_fence)
+@@ -812,6 +879,7 @@
     assert(!active); /* Cannot assign a fence to an active entry batch. */
     fence = new_fence;
     active = true;
@@ -263,11 +209,11 @@ index 3690073..b6cc30a 100644
  }
  
  void
-@@ -1001,11 +1093,13 @@ template <typename T = double> class adaptive_average {
+@@ -1001,11 +1069,13 @@
     {
        double s = slow.get();
        double f = fast.get();
-+      if (s <= 0.0)
++      if (unlikely(s <= 0.0))
 +         return static_cast<T>(f);
        /* Use fast if it's close to slow (normal variation).
         * Use slow if fast deviates too much (likely a spike).
@@ -278,337 +224,53 @@ index 3690073..b6cc30a 100644
     }
  
     void clear() noexcept
-@@ -1162,128 +1256,234 @@ struct tu_autotune::rp_history {
-    /** Profiled Algorithms **/
-    struct profiled_algo {
-     private:
--      /* Range [0 (GMEM), 100 (SYSMEM)], where 50 means no preference. */
--      constexpr static uint32_t PROBABILITY_MAX = 100, PROBABILITY_MID = 50;
--      constexpr static uint32_t PROBABILITY_PREFER_SYSMEM = 80, PROBABILITY_PREFER_GMEM = 20;
--
--      std::atomic<uint32_t> sysmem_probability = PROBABILITY_MID;
--      bool should_reset = false; /* If true, will reset sysmem_probability before next update. */
--      bool locked = false;       /* If true, the probability will no longer be updated. */
--      uint64_t seed[2] { 0x3bffb83978e24f88, 0x9238d5d56c71cd35 };
--
--      bool is_sysmem_winning = false;
--      uint64_t winning_since_ts = 0;
-+      enum mode_state_t : uint8_t {
-+         STATE_PROBING = 0,
-+         STATE_LOCKED_GMEM = 1,
-+         STATE_LOCKED_SYSMEM = 2,
-+      };
-+
-+      /* Lock-free hot-path state (read/updated from recording threads). */
-+      std::atomic<uint8_t> mode_state { STATE_PROBING };
-+      std::atomic<uint8_t> next_probe_sysmem { 0u };
-+      std::atomic<uint32_t> generation { 0u };
-+      std::atomic<uint32_t> locked_draw_count { 0u };
-+      std::atomic<uint8_t> drift_votes { 0u };
-+      std::atomic<uint8_t> needs_reprobe { 0u };
-+
-+      /* Single-threaded profiling state (accessed only in process() via on_submit()). */
-+      int8_t pending_mode = -1; /* 0 = GMEM, 1 = SYSMEM */
-+      uint64_t pending_dur = 0;
-+      int64_t pair_score_sum = 0;
-+      uint32_t pair_count = 0;
-+      uint32_t gmem_pair_wins = 0;
-+      uint32_t sysmem_pair_wins = 0;
-+      uint32_t total_samples = 0;
+@@ -1045,6 +1115,7 @@
+       std::atomic<int8_t> last_mode { -1 };
+       std::atomic<uint8_t> switch_votes { 0u };
+       std::atomic<uint32_t> sample_counter { 0 };
++      std::atomic<uint32_t> last_sampled_draws { 0 };
  
      public:
-       profiled_algo(uint64_t hash)
+       void update(uint32_t samples)
+@@ -1052,10 +1123,30 @@
+          mean_samples_passed.add(samples);
+       }
+ 
+-      bool should_sample()
++      bool should_sample(uint32_t draw_count)
        {
--         seed[1] = hash;
-+         (void)hash;
-+      }
-+
-+      uint32_t current_generation() const
-+      {
-+         return generation.load(std::memory_order_relaxed);
-+      }
-+
-+      bool check_should_sample(uint32_t draw_count)
-+      {
-+         uint8_t st = mode_state.load(std::memory_order_acquire);
-+         if (st == STATE_PROBING)
+-         uint32_t c = sample_counter.fetch_add(1, std::memory_order_relaxed);
+-         return c < 8 || (c & 7u) == 0;
++         uint32_t c = sample_counter.fetch_add(1u, std::memory_order_relaxed);
++         if (unlikely(c < 8u)) {
++            last_sampled_draws.store(draw_count, std::memory_order_relaxed);
 +            return true;
-+
-+         /* Auto-unlock if the render pass workload shifts dramatically (> 2x + 8 draws)
-+          * for 4 consecutive frames (e.g. entering a new area or heavy effect pass).
-+          */
-+         uint32_t ld = locked_draw_count.load(std::memory_order_relaxed);
-+         bool drifted = (draw_count > ld * 2u + 8u) || (ld > draw_count * 2u + 8u);
-+         if (!drifted) {
-+            if (unlikely(drift_votes.load(std::memory_order_relaxed) != 0u))
-+               drift_votes.store(0u, std::memory_order_relaxed);
++         }
++         if (unlikely(c < 64u)) {
++            if ((c & 7u) == 0u) {
++               last_sampled_draws.store(draw_count, std::memory_order_relaxed);
++               return true;
++            }
 +            return false;
 +         }
-+
-+         if (drift_votes.fetch_add(1u, std::memory_order_relaxed) + 1u >= 4u) {
-+            drift_votes.store(0u, std::memory_order_relaxed);
-+            if (mode_state.exchange(STATE_PROBING, std::memory_order_acq_rel) != STATE_PROBING) {
-+               generation.fetch_add(1u, std::memory_order_relaxed);
-+               needs_reprobe.store(1u, std::memory_order_release);
-+            }
++         /* Steady-state backoff to 1-in-64 frames (-87.5% ZPASS_DONE GPU stalls, BO suballocs,
++          * and autotune fence_cs IBs), waking immediately if the RP's draw workload shifts >2x + 8.
++          */
++         uint32_t prev = last_sampled_draws.load(std::memory_order_relaxed);
++         bool shifted = (draw_count > prev * 2u + 8u) || (prev > draw_count * 2u + 8u);
++         if (unlikely((c & 63u) == 0u || shifted)) {
++            last_sampled_draws.store(draw_count, std::memory_order_relaxed);
 +            return true;
 +         }
 +         return false;
-+      }
-+
-+      render_mode get_locked_mode() const
-+      {
-+         return mode_state.load(std::memory_order_acquire) == STATE_LOCKED_SYSMEM
-+                   ? render_mode::SYSMEM
-+                   : render_mode::GMEM;
        }
  
--      void update(rp_history &history, bool immediate)
-+      void update(rp_history &history,
-+                  bool immediate,
-+                  bool entry_sysmem,
-+                  uint64_t rp_duration,
-+                  uint32_t entry_draw_count,
-+                  uint32_t entry_gen,
-+                  bool bw_prefers_gmem)
-       {
--         if (locked)
-+         if (needs_reprobe.exchange(0u, std::memory_order_acquire) != 0u) {
-+            history.sysmem_rp_average.clear();
-+            history.gmem_rp_average.clear();
-+            pending_mode = -1;
-+            pending_dur = 0;
-+            pair_score_sum = 0;
-+            pair_count = 0;
-+            gmem_pair_wins = 0;
-+            sysmem_pair_wins = 0;
-+            total_samples = 0;
-+         }
-+
-+         /* Discard stale GPU completions from before an auto-unlock generation bump. */
-+         if (entry_gen != generation.load(std::memory_order_relaxed))
-+            return;
-+
-+         if (mode_state.load(std::memory_order_relaxed) != STATE_PROBING)
-             return;
- 
-          auto &sysmem_ema = history.sysmem_rp_average;
-          auto &gmem_ema = history.gmem_rp_average;
--         uint32_t sysmem_prob = sysmem_probability.load(std::memory_order_relaxed);
--         if (immediate) {
--            /* Try to immediately resolve the probability, this is useful for CI running a single trace of frames where
--             * the probabilites aren't expected to change from run to run. This environment also gives us a best case
--             * scenario for autotune performance, since we know the optimal decisions.
--             */
-+         if (entry_sysmem)
-+            sysmem_ema.add(rp_duration);
-+         else
-+            gmem_ema.add(rp_duration);
- 
-+         if (immediate) {
-+            /* Immediate mode for CI single-trace evaluation: 1 SYSMEM + 1 GMEM -> lock. */
-             if (sysmem_ema.count < 1) {
--               sysmem_prob = PROBABILITY_MAX;
-+               next_probe_sysmem.store(1u, std::memory_order_relaxed);
-             } else if (gmem_ema.count < 1) {
--               sysmem_prob = 0;
-+               next_probe_sysmem.store(0u, std::memory_order_relaxed);
-             } else {
--               sysmem_prob = gmem_ema.get() < sysmem_ema.get() ? 0 : PROBABILITY_MAX;
--               locked = true;
-+               uint8_t chosen = gmem_ema.get() < sysmem_ema.get() ? STATE_LOCKED_GMEM : STATE_LOCKED_SYSMEM;
-+               locked_draw_count.store(entry_draw_count, std::memory_order_relaxed);
-+               mode_state.store(chosen, std::memory_order_release);
-             }
-+            at_log_profiled_h("update-imm avg_gmem: %" PRIu64 " us (%" PRIu64 " samples) avg_sysmem: %" PRIu64
-+                              " us (%" PRIu64 " samples) state: %u",
-+                              history.hash, ticks_to_us(gmem_ema.get()), gmem_ema.count,
-+                              ticks_to_us(sysmem_ema.get()), sysmem_ema.count,
-+                              static_cast<unsigned>(mode_state.load(std::memory_order_relaxed)));
-+            return;
-+         }
-+
-+         total_samples++;
-+         const int8_t cur_mode = entry_sysmem ? 1 : 0;
-+         if (pending_mode < 0 || pending_mode == cur_mode) {
-+            /* Keep the most recent single-mode sample so it pairs tightly with the next opposite-mode frame. */
-+            pending_mode = cur_mode;
-+            pending_dur = rp_duration;
-          } else {
--            if (sysmem_ema.count < MIN_PROFILE_DURATION_COUNT || gmem_ema.count < MIN_PROFILE_DURATION_COUNT) {
--               /* Not enough data to make a decision, bias towards least used. */
--               sysmem_prob = sysmem_ema.count < gmem_ema.count ? PROBABILITY_PREFER_SYSMEM : PROBABILITY_PREFER_GMEM;
--               should_reset = true;
--            } else {
--               if (should_reset) {
--                  sysmem_prob = PROBABILITY_MID;
--                  should_reset = false;
-+            /* Adjacent (GMEM, SYSMEM) pair captured back-to-back at the same KGSL DCVS OPP frequency.
-+             * Normalized score = ((S - G) * 1000) / (S + G) is strictly bounded in [-1000, +1000]
-+             * and mathematically cancels out GPU clock scaling: (k*S - k*G)/(k*S + k*G) == (S - G)/(S + G).
-+             */
-+            const uint64_t g = (cur_mode == 0) ? rp_duration : pending_dur;
-+            const uint64_t s = (cur_mode == 1) ? rp_duration : pending_dur;
-+            pending_mode = -1;
-+
-+            if (g + s > 0) {
-+               const int64_t score =
-+                  ((static_cast<int64_t>(s) - static_cast<int64_t>(g)) * 1000) / static_cast<int64_t>(g + s);
-+               bool accept = true;
-+               if (pair_count >= 2u) {
-+                  int64_t avg_so_far = pair_score_sum / static_cast<int64_t>(pair_count);
-+                  int64_t diff = score - avg_so_far;
-+                  if (diff < 0)
-+                     diff = -diff;
-+                  /* Reject mid-pair DCVS frequency jump outliers (> 450 permille vs prior pairs). */
-+                  if (diff > 450)
-+                     accept = false;
-                }
--
--               /* Adjust probability based on timing results. */
--               constexpr uint32_t FAST_STEP_DELTA = 5, FAST_MIN_PROBABILITY = 5, FAST_MAX_PROBABILITY = 95;
--               constexpr uint32_t SLOW_STEP_DELTA = 1, SLOW_MIN_PROBABILITY = 1, SLOW_MAX_PROBABILITY = 99;
--
--               uint64_t avg_sysmem = sysmem_ema.get();
--               uint64_t avg_gmem = gmem_ema.get();
--
--               if (avg_gmem < avg_sysmem) {
--                  if (sysmem_prob > FAST_MIN_PROBABILITY && sysmem_prob <= FAST_MAX_PROBABILITY)
--                     sysmem_prob = MAX2(sysmem_prob - FAST_STEP_DELTA, FAST_MIN_PROBABILITY);
--                  else if (sysmem_prob > SLOW_MIN_PROBABILITY)
--                     sysmem_prob = MAX2(sysmem_prob - SLOW_STEP_DELTA, SLOW_MIN_PROBABILITY);
--               } else if (avg_sysmem < avg_gmem) {
--                  if (sysmem_prob >= FAST_MIN_PROBABILITY && sysmem_prob < FAST_MAX_PROBABILITY)
--                     sysmem_prob = MIN2(sysmem_prob + FAST_STEP_DELTA, FAST_MAX_PROBABILITY);
--                  else if (sysmem_prob < SLOW_MAX_PROBABILITY)
--                     sysmem_prob = MIN2(sysmem_prob + SLOW_STEP_DELTA, SLOW_MAX_PROBABILITY);
-+               if (accept) {
-+                  pair_score_sum += score;
-+                  pair_count++;
-+                  if (s > g)
-+                     gmem_pair_wins++;
-+                  else if (g > s)
-+                     sysmem_pair_wins++;
-                }
-+            }
-+         }
- 
--               /* If the RP duration exceeds a certain minimum duration threshold (i.e. has a large impact on frametime)
--                * and the percentage difference between the modes is large enough, we lock into the optimal mode. This
--                * avoids performance hazards from switching to an extremely suboptimal mode even if done very rarely.
--                * Note: Due to the potentially huge negative impact of a bad lock, this is a very conservative check.
--                */
--               constexpr uint32_t MIN_LOCK_DURATION_COUNT = 15;
--               constexpr uint64_t MIN_LOCK_THRESHOLD = GPU_TICKS_PER_US * 1'000; /* 1ms */
--               constexpr uint32_t LOCK_PERCENT_DIFF = 30;
--               constexpr uint64_t LOCK_TIME_WINDOW_NS = 30'000'000'000; /* 30s */
--
--               uint64_t now = os_time_get_nano();
--               bool current_sysmem_winning = avg_sysmem < avg_gmem;
--
--               if (winning_since_ts == 0 || current_sysmem_winning != is_sysmem_winning) {
--                  winning_since_ts = now;
--                  is_sysmem_winning = current_sysmem_winning;
--               }
-+         constexpr uint32_t MIN_EARLY_PAIRS = 6u;
-+         constexpr uint32_t MAX_PAIRS = 10u;
-+         constexpr uint32_t MAX_TOTAL_SAMPLES = 24u;
-+
-+         uint8_t new_lock = STATE_PROBING;
-+         if (pair_count >= MIN_EARLY_PAIRS) {
-+            const int64_t avg_score = pair_score_sum / static_cast<int64_t>(pair_count);
-+            if (avg_score >= 60 && gmem_pair_wins >= (pair_count - 1u)) {
-+               new_lock = STATE_LOCKED_GMEM;
-+            } else if (avg_score <= -60 && sysmem_pair_wins >= (pair_count - 1u)) {
-+               new_lock = STATE_LOCKED_SYSMEM;
-+            }
-+         }
- 
--               bool has_resolved = sysmem_prob == SLOW_MAX_PROBABILITY || sysmem_prob == SLOW_MIN_PROBABILITY;
--               bool enough_samples =
--                  sysmem_ema.count >= MIN_LOCK_DURATION_COUNT && gmem_ema.count >= MIN_LOCK_DURATION_COUNT;
--               uint64_t min_avg = MIN2(avg_sysmem, avg_gmem);
--               uint64_t max_avg = MAX2(avg_sysmem, avg_gmem);
--               uint64_t percent_diff = (100 * (max_avg - min_avg)) / min_avg;
--
--               if (has_resolved && enough_samples && max_avg >= MIN_LOCK_THRESHOLD &&
--                   percent_diff >= LOCK_PERCENT_DIFF && (now - winning_since_ts) >= LOCK_TIME_WINDOW_NS) {
--                  if (avg_gmem < avg_sysmem)
--                     sysmem_prob = 0;
--                  else
--                     sysmem_prob = 100;
--                  locked = true;
-+         if (new_lock == STATE_PROBING && (pair_count >= MAX_PAIRS || total_samples >= MAX_TOTAL_SAMPLES)) {
-+            if (pair_count > 0u) {
-+               const int64_t avg_score = pair_score_sum / static_cast<int64_t>(pair_count);
-+               if (avg_score >= 25) {
-+                  new_lock = STATE_LOCKED_GMEM;
-+               } else if (avg_score <= -35) {
-+                  new_lock = STATE_LOCKED_SYSMEM;
-+               } else {
-+                  /* True timing tie: prefer on-chip GMEM SRAM for multi-draw/lower-GMEM-BW passes
-+                   * to minimize LPDDR5 energy, or SYSMEM for light passes to skip full-screen load/store.
-+                   */
-+                  new_lock = bw_prefers_gmem ? STATE_LOCKED_GMEM : STATE_LOCKED_SYSMEM;
-                }
-+            } else {
-+               new_lock = bw_prefers_gmem ? STATE_LOCKED_GMEM : STATE_LOCKED_SYSMEM;
-             }
-          }
- 
--         sysmem_probability.store(sysmem_prob, std::memory_order_relaxed);
-+         if (new_lock != STATE_PROBING) {
-+            locked_draw_count.store(entry_draw_count, std::memory_order_relaxed);
-+            drift_votes.store(0u, std::memory_order_relaxed);
-+            mode_state.store(new_lock, std::memory_order_release);
-+         }
- 
--         at_log_profiled_h("update%s avg_gmem: %" PRIu64 " us (%" PRIu64 " samples) avg_sysmem: %" PRIu64
--                           " us (%" PRIu64 " samples) = sysmem_probability: %" PRIu32 " locked: %u",
--                           history.hash, immediate ? "-imm" : "", ticks_to_us(gmem_ema.get()), gmem_ema.count,
--                           ticks_to_us(sysmem_ema.get()), sysmem_ema.count, sysmem_prob, locked);
-+         at_log_profiled_h("update avg_gmem: %" PRIu64 " us avg_sysmem: %" PRIu64
-+                           " us pairs: %" PRIu32 " score_sum: %" PRId64 " state: %u",
-+                           history.hash, ticks_to_us(gmem_ema.get()), ticks_to_us(sysmem_ema.get()),
-+                           pair_count, pair_score_sum,
-+                           static_cast<unsigned>(mode_state.load(std::memory_order_relaxed)));
-       }
- 
-     public:
--      render_mode get_optimal_mode(rp_history &history)
-+      render_mode get_optimal_mode(rp_history &history, bool immediate = false)
-       {
--         uint32_t l_sysmem_probability = sysmem_probability.load(std::memory_order_relaxed);
--         bool select_sysmem = (rand_xorshift128plus(seed) % PROBABILITY_MAX) < l_sysmem_probability;
--         render_mode mode = select_sysmem ? render_mode::SYSMEM : render_mode::GMEM;
-+         uint8_t st = mode_state.load(std::memory_order_acquire);
-+         render_mode mode;
-+         if (st == STATE_LOCKED_GMEM) {
-+            mode = render_mode::GMEM;
-+         } else if (st == STATE_LOCKED_SYSMEM) {
-+            mode = render_mode::SYSMEM;
-+         } else if (immediate) {
-+            mode = (next_probe_sysmem.load(std::memory_order_relaxed) != 0u)
-+                      ? render_mode::SYSMEM
-+                      : render_mode::GMEM;
-+         } else {
-+            /* Strict alternating GMEM/SYSMEM probing on consecutive frames so each pair
-+             * runs under the same KGSL DCVS GPU frequency and scene state.
-+             */
-+            bool select_sysmem = (next_probe_sysmem.fetch_xor(1u, std::memory_order_relaxed) & 1u) != 0u;
-+            mode = select_sysmem ? render_mode::SYSMEM : render_mode::GMEM;
-+         }
- 
--         at_log_profiled_h("%" PRIu32 "%% sysmem chance, using %s", history.hash, l_sysmem_probability,
-+         at_log_profiled_h("state=%u using %s", history.hash, static_cast<unsigned>(st),
-                            render_mode_str(mode));
- 
-          return mode;
-@@ -1411,27 +1611,34 @@ struct tu_autotune::rp_history {
+       render_mode get_optimal_mode(rp_history &history,
+@@ -1411,12 +1502,17 @@
  
     void process(rp_entry &entry, tu_autotune &at)
     {
-+      if (!entry.has_gpu_data())
++      if (unlikely(!entry.has_gpu_data()))
 +         return;
 +
        /* We use entry config to know what metrics it has, autotune config to know what algorithms are enabled. */
@@ -622,90 +284,37 @@ index 3690073..b6cc30a 100644
 +            bandwidth.update(static_cast<uint32_t>(MIN2(*samples, static_cast<uint64_t>(UINT32_MAX))));
 +      }
        if (entry_config.test(metric_flag::TS)) {
--         if (entry.sysmem) {
--            uint64_t rp_duration = entry.get_rp_duration();
--
--            sysmem_rp_average.add(rp_duration);
--         } else {
--            gmem_rp_average.add(entry.get_rp_duration());
--
--            if (entry_config.test(metric_flag::TS_TILE) && at_config.test(mod_flag::PREEMPT_OPTIMIZE))
--               preempt_optimize.update_gmem(*this, entry.get_max_tile_duration());
-+         auto dur_opt = entry.get_rp_duration();
-+         if (dur_opt) {
-+            const uint64_t rp_duration = *dur_opt;
-+            if (at_config.is_enabled(algorithm::PROFILED) || at_config.is_enabled(algorithm::PROFILED_IMM)) {
-+               profiled.update(*this, at_config.is_enabled(algorithm::PROFILED_IMM), entry.sysmem, rp_duration,
-+                               entry.draw_count, entry.generation, entry.bw_prefers_gmem);
-+            } else {
-+               if (entry.sysmem)
-+                  sysmem_rp_average.add(rp_duration);
-+               else
-+                  gmem_rp_average.add(rp_duration);
-+            }
-          }
- 
--         if (at_config.is_enabled(algorithm::PROFILED) || at_config.is_enabled(algorithm::PROFILED_IMM)) {
--            profiled.update(*this, at_config.is_enabled(algorithm::PROFILED_IMM));
--         }
-+         if (!entry.sysmem && entry_config.test(metric_flag::TS_TILE) && at_config.test(mod_flag::PREEMPT_OPTIMIZE))
-+            preempt_optimize.update_gmem(*this, entry.get_max_tile_duration());
-       }
-    }
- };
-@@ -1480,11 +1687,36 @@ tu_autotune::find_or_create_rp_history(const rp_key &key)
-    return rp_history_handle(history.first->second);
- }
- 
-+void
-+tu_autotune::update_probe_window(uint64_t now)
-+{
-+   constexpr uint64_t PROBE_WINDOW_NS = 16'000'000ull; /* 16 ms */
-+   if (now - last_probe_window_ts >= PROBE_WINDOW_NS) {
-+      last_probe_window_ts = now;
-+      cached_now_ns.store(now, std::memory_order_relaxed);
-+      probes_this_window.store(0u, std::memory_order_relaxed);
-+   }
-+}
-+
-+bool
-+tu_autotune::try_claim_probe_budget()
-+{
-+   constexpr uint32_t MAX_PROBES_PER_16MS = 4u;
-+   uint32_t cur = probes_this_window.load(std::memory_order_relaxed);
-+   while (cur < MAX_PROBES_PER_16MS) {
-+      if (probes_this_window.compare_exchange_weak(cur, cur + 1u, std::memory_order_relaxed,
-+                                                   std::memory_order_relaxed))
-+         return true;
-+   }
-+   return false;
-+}
-+
+          if (entry.sysmem) {
+             uint64_t rp_duration = entry.get_rp_duration();
+@@ -1483,8 +1579,15 @@
  void
  tu_autotune::reap_old_rp_histories()
  {
++   /* Avoid calling clock_gettime() on 99.9% of vkQueueSubmit calls (~840/sec).
++    * Refresh cached_now_ns once every 1024 submits (~1.2s) on its own cache line.
++    */
++   if (likely((++reap_check_counter & 1023u) != 0u))
++      return;
++
     constexpr uint64_t REAP_INTERVAL_NS = 10'000'000'000; /* 10s */
     uint64_t now = os_time_get_nano();
-+   update_probe_window(now);
++   cached_now_ns.store(now, std::memory_order_relaxed);
     if (last_reap_ts + REAP_INTERVAL_NS > now)
        return;
     last_reap_ts = now;
-@@ -1749,6 +1981,10 @@ tu_autotune::tu_autotune(struct tu_device *device, VkResult &result)
+@@ -1749,6 +1852,7 @@
      : device(device), supported_mod_flags(get_supported_mod_flags(device)), active_config(get_env_config()),
        rp_histories(std::make_unique<rp_histories_t>())
  {
-+   uint64_t init_now = os_time_get_nano();
-+   cached_now_ns.store(init_now, std::memory_order_relaxed);
-+   last_probe_window_ts = init_now;
-+
++   cached_now_ns.store(os_time_get_nano(), std::memory_order_relaxed);
     tu_bo_suballocator_init(&suballoc, device, 128 * 1024, TU_BO_ALLOC_INTERNAL_RESOURCE, "autotune_suballoc");
  
     if (supports_preempt_latency_tracking()) {
-@@ -1830,6 +2066,12 @@ tu_autotune::cmd_buf_ctx::snapshot_preempt_data(struct tu_cs *cs)
+@@ -1830,6 +1934,12 @@
  void
  tu_autotune::cmd_buf_ctx::reset(struct tu_autotune &autotune)
  {
-+   if (batch && !batch->submitted &&
++   if (likely(batch && !batch->submitted) &&
 +       batch->preempt_latency.allocated == autotune.active_config.load().test(mod_flag::PREEMPT_OPTIMIZE)) {
 +      batch->entries.clear();
 +      batch->clear_renderpasses();
@@ -714,23 +323,7 @@ index 3690073..b6cc30a 100644
     batch = autotune.create_batch();
  }
  
-@@ -1837,10 +2079,12 @@ tu_autotune::rp_entry *
- tu_autotune::cmd_buf_ctx::attach_rp_entry(struct tu_device *device,
-                                           rp_history_handle &&history,
-                                           config_t config,
--                                          uint32_t drawcall_count)
-+                                          uint32_t drawcall_count,
-+                                          uint32_t generation,
-+                                          bool bw_prefers_gmem)
- {
--   std::unique_ptr<rp_entry> &new_entry =
--      batch->entries.emplace_back(std::make_unique<rp_entry>(device, std::move(history), config, drawcall_count));
-+   std::unique_ptr<rp_entry> &new_entry = batch->entries.emplace_back(
-+      std::make_unique<rp_entry>(device, std::move(history), config, drawcall_count, generation, bw_prefers_gmem));
-    return new_entry.get();
- }
- 
-@@ -1855,15 +2099,9 @@ tu_autotune::cmd_buf_ctx::generate_rp_key(const struct tu_render_pass *pass,
+@@ -1855,15 +1965,9 @@
      * unique hash for each instance to distinguish them. While this approach doesn't address identical renderpasses
      * across different command buffers, it is good enough in most cases.
      */
@@ -744,140 +337,57 @@ index 3690073..b6cc30a 100644
 -         this->batch->all_renderpasses[key.hash] = 1;
 -   }
 +   uint32_t duplicates = this->batch->lookup_or_record_rp(key.hash, record_instance);
-+   if (duplicates > 0)
++   if (unlikely(duplicates > 0))
 +      key = rp_key(key, duplicates);
  
     return key;
  }
-@@ -1983,27 +2221,60 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
-    else
-       key = cb_ctx.generate_rp_key(pass, framebuffer, cmd_buffer);
- 
--   if (config.is_enabled(algorithm::BANDWIDTH) &&
-+   auto bw_prefer_gmem = [&]() -> bool {
-+      return pass->gmem_bandwidth_per_pixel <= pass->sysmem_bandwidth_per_pixel || rp_state->drawcall_count >= 8u;
-+   };
-+
-+   if ((config.is_enabled(algorithm::BANDWIDTH) || config.is_enabled(algorithm::PROFILED)) &&
-        !config.test(mod_flag::PREEMPT_OPTIMIZE) &&
-        !early_return_mode) {
-+      const bool is_bw = config.is_enabled(algorithm::BANDWIDTH);
-       rp_history_handle sample_handle(nullptr);
-+      bool budget_exhausted = false;
-       {
+@@ -1991,7 +2095,11 @@
           std::shared_lock lock(rp_mutex);
           auto it = rp_histories->find(key);
           if (it != rp_histories->end()) {
 -            if (!it->second.bandwidth.should_sample()) {
--               return it->second.bandwidth.get_optimal_mode(
--                  it->second, cmd_state, pass, framebuffer, rp_state,
--                  device->physical_device->info->chip >= 7);
-+            /* Keep hot locked render passes fresh for reap_old_rp_histories() with zero syscalls. */
 +            const uint64_t now = cached_now_ns.load(std::memory_order_relaxed);
 +            if (unlikely(now != it->second.last_use_ts.load(std::memory_order_relaxed)))
 +               it->second.last_use_ts.store(now, std::memory_order_relaxed);
 +
-+            if (is_bw) {
-+               if (!it->second.bandwidth.should_sample()) {
-+                  return it->second.bandwidth.get_optimal_mode(
-+                     it->second, cmd_state, pass, framebuffer, rp_state,
-+                     device->physical_device->info->chip >= 7);
-+               }
-+               sample_handle = rp_history_handle(it->second);
-+            } else {
-+               if (!it->second.profiled.check_should_sample(rp_state->drawcall_count)) {
-+                  return it->second.profiled.get_locked_mode();
-+               }
-+               if (try_claim_probe_budget()) {
-+                  sample_handle = rp_history_handle(it->second);
-+               } else {
-+                  budget_exhausted = true;
-+               }
-             }
--            sample_handle = rp_history_handle(it->second);
-+         } else if (!is_bw && !try_claim_probe_budget()) {
-+            /* Staggered warmup: defer probing (and history creation) until a 16ms probe slot opens. */
-+            budget_exhausted = true;
-          }
-       }
-+      if (budget_exhausted)
-+         return render_mode::GMEM;
-+
-       if (sample_handle) {
-          rp_history &h = *sample_handle;
--         *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(sample_handle), config, rp_state->drawcall_count);
--         return h.bandwidth.get_optimal_mode(
--            h, cmd_state, pass, framebuffer, rp_state, device->physical_device->info->chip >= 7);
-+         if (is_bw) {
-+            *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(sample_handle), config, rp_state->drawcall_count);
-+            return h.bandwidth.get_optimal_mode(
-+               h, cmd_state, pass, framebuffer, rp_state, device->physical_device->info->chip >= 7);
-+         }
-+         *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(sample_handle), config, rp_state->drawcall_count,
-+                                          h.profiled.current_generation(), bw_prefer_gmem());
-+         return h.profiled.get_optimal_mode(h, false);
-       }
-    }
- 
-@@ -2028,12 +2299,15 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
-          history.preempt_optimize.mark_as_latency_sensitive();
-       }
-    }
--   bool skip_sample = config.is_enabled(algorithm::BANDWIDTH) &&
--                      !config.test(mod_flag::PREEMPT_OPTIMIZE) &&
-+   bool skip_sample = !config.test(mod_flag::PREEMPT_OPTIMIZE) &&
++            if (likely(!it->second.bandwidth.should_sample(rp_state->drawcall_count))) {
+                return it->second.bandwidth.get_optimal_mode(
+                   it->second, cmd_state, pass, framebuffer, rp_state,
+                   device->physical_device->info->chip >= 7);
+@@ -2031,7 +2139,7 @@
+    bool skip_sample = config.is_enabled(algorithm::BANDWIDTH) &&
+                       !config.test(mod_flag::PREEMPT_OPTIMIZE) &&
                        !early_return_mode &&
 -                      !history.bandwidth.should_sample();
--   if (!skip_sample)
--      *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(history_handle), config, rp_state->drawcall_count);
-+                      ((config.is_enabled(algorithm::BANDWIDTH) && !history.bandwidth.should_sample()) ||
-+                       (config.is_enabled(algorithm::PROFILED) &&
-+                        !history.profiled.check_should_sample(rp_state->drawcall_count)));
-+   if (!skip_sample) {
-+      *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(history_handle), config, rp_state->drawcall_count,
-+                                       history.profiled.current_generation(), bw_prefer_gmem());
-+   }
++                      !history.bandwidth.should_sample(rp_state->drawcall_count);
+    if (!skip_sample)
+       *rp_ctx = cb_ctx.attach_rp_entry(device, std::move(history_handle), config, rp_state->drawcall_count);
  
-    if (config.test(mod_flag::PREEMPT_OPTIMIZE) && history.preempt_optimize.is_latency_sensitive()) {
-       /* Try to mitigate the risk of high preemption latency by always using GMEM, which should break up any larger
-@@ -2050,7 +2324,7 @@ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx
-    }
- 
-    if (config.is_enabled(algorithm::PROFILED) || config.is_enabled(algorithm::PROFILED_IMM))
--      return history.profiled.get_optimal_mode(history);
-+      return history.profiled.get_optimal_mode(history, config.is_enabled(algorithm::PROFILED_IMM));
- 
-    if (config.is_enabled(algorithm::BANDWIDTH))
-       return history.bandwidth.get_optimal_mode(history, cmd_state, pass, framebuffer, rp_state,
 diff --git a/src/freedreno/vulkan/tu_autotune.h b/src/freedreno/vulkan/tu_autotune.h
-index 15a1901..c856573 100644
 --- a/src/freedreno/vulkan/tu_autotune.h
 +++ b/src/freedreno/vulkan/tu_autotune.h
-@@ -123,12 +123,22 @@ struct tu_autotune {
+@@ -123,12 +123,18 @@
  
     /* A wrapper over all entries associated with a single command buffer. */
     struct rp_entry_batch {
-+      struct rp_hash_count {
-+         uint64_t hash;
-+         uint32_t count;
-+      };
-+
 +      static constexpr uint32_t INLINE_RP_CAPACITY = 16;
 +
        bool active;    /* If the entry is ready to be processed, i.e. the entry is submitted to the GPU queue and has a
                           valid fence. */
-+      bool submitted; /* True once pushed to active_batches; guarantees unsubmitted batches are single-owner in reset(). */
++      bool submitted; /* True once pushed to active_batches; unsubmitted batches are single-owner in reset(). */
        uint32_t fence; /* The fence value which is used to signal the completion of the CB submission. This is used to
                           determine when the entries can be processed. */
 +      uint32_t inline_rp_count;
-+      rp_hash_count inline_rps[INLINE_RP_CAPACITY];
++      uint64_t inline_hashes[INLINE_RP_CAPACITY];
++      uint32_t inline_counts[INLINE_RP_CAPACITY];
 +      std::unique_ptr<std::unordered_map<uint64_t, uint32_t>> overflow_rps;
        std::vector<std::unique_ptr<rp_entry>> entries;
 -      std::unordered_map<uint64_t, uint32_t> all_renderpasses;
  
        rp_batch_preempt_latency preempt_latency;
  
-@@ -140,6 +150,20 @@ struct tu_autotune {
+@@ -140,6 +146,20 @@
        rp_entry_batch(rp_entry_batch &&) = delete;
        rp_entry_batch &operator=(rp_entry_batch &&) = delete;
  
@@ -889,7 +399,7 @@ index 15a1901..c856573 100644
 +      void clear_renderpasses()
 +      {
 +         inline_rp_count = 0;
-+         if (overflow_rps)
++         if (unlikely(overflow_rps != nullptr))
 +            overflow_rps->clear();
 +      }
 +
@@ -898,30 +408,14 @@ index 15a1901..c856573 100644
        bool requires_processing() const;
  
        void assign_fence(uint32_t new_fence);
-@@ -222,6 +246,16 @@ struct tu_autotune {
+@@ -221,6 +241,10 @@
+    std::unique_ptr<rp_histories_t> rp_histories;
     std::shared_mutex rp_mutex;
     uint64_t last_reap_ts = 0;
++   uint32_t reap_check_counter = 0;
++
++   /* Refreshed once per 1024 submits (~1.2s) on its own cache line to avoid false sharing with rp_mutex. */
++   alignas(64) std::atomic<uint64_t> cached_now_ns { 0 };
  
-+   /* Cached monotonic timestamp refreshed once per 16ms submit window (zero syscalls on hot path)
-+    * and staggered probing budget to prevent frame spikes while new render passes profile.
-+    */
-+   std::atomic<uint64_t> cached_now_ns { 0 };
-+   uint64_t last_probe_window_ts = 0;
-+   std::atomic<uint32_t> probes_this_window { 0 };
-+
-+   void update_probe_window(uint64_t now);
-+   bool try_claim_probe_budget();
-+
     /* Note: These will internally lock rp_mutex internally, no need to lock it. */
     rp_history_handle find_rp_history(const rp_key &key);
-    rp_history_handle find_or_create_rp_history(const rp_key &key);
-@@ -285,7 +319,8 @@ struct tu_autotune {
- 
-       /* Creates a new RP entry attached to this CB. */
-       rp_entry *
--      attach_rp_entry(struct tu_device *device, rp_history_handle &&history, config_t config, uint32_t draw_count);
-+      attach_rp_entry(struct tu_device *device, rp_history_handle &&history, config_t config,
-+                      uint32_t draw_count, uint32_t generation = 0, bool bw_prefers_gmem = true);
- 
-       bool tracks_preempt_latency() const;
- 

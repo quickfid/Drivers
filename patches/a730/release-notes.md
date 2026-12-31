@@ -4,24 +4,28 @@
 
 | Файл | LTO | PGO | Для чего |
 |---|:---:|:---:|---|
-| `@LTO_ZIP@` | Да | Да | **Основной** для SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2 (свежий 3-игровой PGO v1.1.9: BotW + Mario Odyssey + Luigi's Mansion 3, 0 устаревших функций) |
+| `@LTO_ZIP@` | Да | Да | **Основной** для SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2 (свежий 3-игровой PGO v1.1.16: BotW + Mario Odyssey + Luigi's Mansion 3, 0 устаревших функций) |
 | `@NOPGO_ZIP@` | Да | Нет | **Универсальный** для любых игр и совместимых SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3 (Adreno 740 / 750 / 735) |
 | `@NOLTO_ZIP@` | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
 | `@NOLTO_NOPGO_ZIP@` | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
-## Что нового в v@VERSION@ («Clean BANDWIDTH Default, 5 Autotune Bug Fixes & Regression Cleanup»)
+## Что нового в v@VERSION@ («Zero-Syscall Submit, 1-in-64 Autotune Backoff, KGSL Fast-Path & Fresh 0-Mismatch 3-Game PGO»)
 
-- **Возврат стабильного `BANDWIDTH` по умолчанию (`0065`, `tu_autotune.h/cc` — Turnip A730):**
-  - В `v1.1.14` включённый по умолчанию `PROFILED` во время 20–30-секундного прогрева переводил часть пассов *BotW* в `SYSMEM` и вставлял `WFI`-столлы, вызывая артефакты освещения (чёрный Линк на старте) и стартовые дропы FPS.
-  - Теперь `BANDWIDTH` снова является алгоритмом по умолчанию «из коробки» (0 визуальных артефактов, 0 стартового прогрева), а улучшенный WFI-точный `PROFILED` (с безопасным GMEM-фоллбеком в очереди) оставлен строго опциональным через `TU_AUTOTUNE_ALGO=profiled`.
-- **Сохранены все 5 фиксов багов Mesa в `tu_autotune` + Zero-Alloc (`0065` — Turnip A730):**
-  - Исправлен underflow счётчика сэмплов `samples_end < samples_start` на Adreno 730 при прерывании между тайлами (раньше оборачивался в `~4.29B` и отравлял `BANDWIDTH`).
-  - Исправлено деление на ноль в `adaptive_average::get()`, защита от `map == nullptr`, защита горячих проходов от вытеснения в `reap_old_rp_histories()` через zero-syscall `cached_now_ns`, 16-слотовая inline-таблица и переиспользование несабмиченных `rp_entry_batch`.
-- **Сохранена чистка регрессов `0060` и `0066`:**
-  - Убран `0060` (`tu_update_descriptor_sets`) — возвращён 100% PGO-матч `v1.1.9` на `push descriptors`.
-  - Убран `0066` (dead FS MRT strip) — кэш шейдеров снова чистый и совместим с `v1.1.11` / `v1.1.14`.
+- **Устранение регресса `vkQueueSubmit` (+31%) и `part submits` (+81%) в `tu_autotune` (`0065`, `tu_autotune.h/cc` — Turnip A730):**
+  - Вырезаны ~550 строк лишнего кода `PROFILED` и 16-мс таймера `update_probe_window()`, который создавал false sharing рядом с `rp_mutex` и делал сотни грязных записей `last_use_ts` между потоками энкодера и сабмита.
+  - `reap_old_rp_histories()` теперь вызывает `clock_gettime()` и обновляет изолированный `alignas(64) cached_now_ns` только раз в **1024 сабмита (~1.2 с)** вместо ~840 раз в секунду (**−99.9% системных вызовов** на горячем пути `vkQueueSubmit`).
+  - Введён **адаптивный 1-из-64 backoff** в `BANDWIDTH::should_sample()` после 64 стабильных кадров (с мгновенным пробуждением при резком скачке числа draw-вызовов в `>2×`) — ещё **−87.5% GPU-столлов `ZPASS_DONE`**, suballoc-аллокаций и лишних `fence_cs` IB при **0% риска по картинке**.
+  - 16-слотовая inline-таблица проходов переделана в плотный массив `inline_hashes[16]` (2 кэш-линии L1D) + `inline_counts[16]` и ленивый `overflow_rps`, с безопасным переиспользованием несабмиченных `rp_entry_batch`.
+  - Сохранены все 4 фикса реальных багов Mesa: защита от underflow `samples_end < samples_start` при preemption на Adreno 730, деление на ноль в `adaptive_average::get()`, проверки `map == nullptr` и zero-syscall обновление `last_use_ts`.
+- **Быстрый путь `kgsl_queue_submit()` (`kgsl_a730_tuning.py`, `tu_knl_kgsl.cc` — Turnip A730):**
+  - При `wait_count == 0` (~93% чанк-сабмитов Peanuts) полностью пропускаются VLA, `kgsl_syncobj_merge()`, `switch` и `kgsl_syncobj_destroy()`.
+  - Для `KGSL_SYNCOBJ_STATE_TS` проверяется lock-free `kgsl_retired_cache_check()` — уже завершённые на GPU timestamps не передаются лишний раз в ядерный `kgsl_command_syncpoint` (100% безопасно для всех очередей и sparse `AUX`).
+- **Свежий 0-mismatch 3-игровой PGO (`BotW + Super Mario Odyssey + Luigi's Mansion 3`):**
+  - Возвращены все **626 миллионов** горячих счётчиков, которые отбрасывал старый профиль `v1.1.9` (`tu6_emit_vs_params` 511M, `tu6_emit_vertex_input` 102M, `tu_autotune` 13M, `wait_timestamp_safe` 0.65M), а CI-гейт `HOT_STALE` расширен на все ключевые горячие функции.
 
-## Основные изменения серии v1.1 (включая v1.1.2–v1.1.13)
+## Основные изменения серии v1.1 (включая v1.1.2–v1.1.15)
+
+- **v1.1.15 (`0065` — Turnip A730):** возврат стабильного `BANDWIDTH` по умолчанию и чистка доказанных регрессов `0060` (`tu_update_descriptor_sets`) и `0066` (dead FS MRT strip).
 
 - **v1.1.13 (`0064`, `tu_image.cc` — Turnip A730):** откат `ir3_sched` + сохранение аппаратного тайлинга `TILE6_3` для mutable-текстур с одинаковым swap (`BGRA8`, `B10G10R10A2`) и одноплоскостных 8/64/128-бит текстур без `fmt_list`.
 - **v1.1.12 (`0063`, `tu_shader.cc` — Turnip A730, по идее замеров `davdxpx`):** вырезание мёртвых varying'ов на полных depth-only / теневых проходах без FS (`empty_fs`) через временный `noop_fs`.

@@ -90,8 +90,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "Lock-free 64-bit userspace KGSL retired timestamp cache, zero-alloc TLS submit cache, KGSL priority 5 + VK type, and clean 3-mode TU_A730_PWR_CONSTRAINT=2|1|0 (default 2: context PWR_CONSTRAINT only, zero extra ioctls or governor conflict with emulator GPU clock floor) (Turnip A730)",
-    "ru": "64-битный lock-free кэш GPU timestamps, zero-alloc TLS-слот сабмита, приоритет KGSL 5 + тип VK и чистый 3-режимный TU_A730_PWR_CONSTRAINT=2|1|0 (по умолчанию 2: только контекстный PWR_CONSTRAINT без userspace-гувернера и конфликтов с GPU clock floor эмулятора — автор Turnip A730)",
+    "summary": "Lock-free 64-bit userspace KGSL retired timestamp cache, zero-alloc TLS submit cache, wait_count==0 + retired-TS syncpoint fast-path in kgsl_queue_submit(), KGSL priority 5 + VK type, and clean 3-mode TU_A730_PWR_CONSTRAINT=2|1|0 (default 2: context PWR_CONSTRAINT only) (Turnip A730)",
+    "ru": "64-битный lock-free кэш GPU timestamps, zero-alloc TLS-слот сабмита, быстрый путь wait_count==0 и пропуск уже завершённых TS-синкпоинтов в kgsl_queue_submit(), приоритет KGSL 5 + тип VK и чистый 3-режимный TU_A730_PWR_CONSTRAINT=2|1|0 (по умолчанию 2: только контекстный PWR_CONSTRAINT — автор Turnip A730)",
     "added_after": "1.0.16",
     "kind": "perf"
   },
@@ -860,9 +860,9 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu/autotune: keep safe BANDWIDTH default while fixing 5 Mesa bugs (A730 preemption sample underflow, SYSMEM timestamp bias, div-by-zero, map==NULL, hot-pass eviction via zero-syscall last_use_ts), adding 16-slot inline RP map + batch reuse, and upgrading opt-in TU_AUTOTUNE_ALGO=profiled (Turnip A730)",
-    "ru": "Сохранение стабильного BANDWIDTH по умолчанию + 5 фиксов багов Mesa в tu_autotune (A730 underflow счётчика сэмплов при preemption, div-by-zero, map==NULL, вытеснение горячих проходов через zero-syscall last_use_ts, SYSMEM WFI-перекос) + 16-слотовая inline-таблица и переиспользование batch + улучшенный опциональный TU_AUTOTUNE_ALGO=profiled (автор Turnip A730)",
-    "added_after": "1.1.14",
+    "summary": "tu/autotune: razor-clean BANDWIDTH default with 1-in-1024 zero-syscall reap gate + alignas(64) cached_now_ns, adaptive 1-in-64 BANDWIDTH sampling backoff (-87.5% ZPASS_DONE GPU stalls), cache-dense 16-slot inline_hashes/inline_counts + lazy overflow_rps, unsubmitted batch reuse, and 4 Mesa bug fixes (A730 preemption underflow, div-by-zero, map==NULL, zero-syscall last_use_ts) (Turnip A730)",
+    "ru": "Чистый BANDWIDTH автотюнер без регресса vkQueueSubmit: прореживание reap_old_rp_histories 1-из-1024 (~1.2 с) с изолированным alignas(64) cached_now_ns (-99.9% clock_gettime и 0 false sharing с rp_mutex), адаптивный 1-из-64 backoff замеров BANDWIDTH (-87.5% GPU-столлов ZPASS_DONE), плотная 16-слотовая inline_hashes таблица + переиспользование batch и 4 фикса багов Mesa (A730 preemption underflow, div-by-zero, map==NULL, zero-syscall last_use_ts — автор Turnip A730)",
+    "added_after": "1.1.15",
     "kind": "perf"
   }
 ]

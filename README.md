@@ -1,6 +1,6 @@
 # Turnip A730
 
-👉 **[Download Latest Release — Turnip A730 v1.1.15](https://github.com/quickfid/Drivers/releases/latest)**
+👉 **[Download Latest Release — Turnip A730 v1.1.16](https://github.com/quickfid/Drivers/releases/latest)**
 
 <details open>
 <summary><b>🇷🇺 Русский</b></summary>
@@ -11,7 +11,7 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 - **100% честная графика (`FP32`):** никаких даунгрейдов точности, отключённых эффектов или спидхаков — нативная картинка во всей библиотеке Nintendo Switch, хоумбрю, DXVK и VKD3D.
 - **Заметно быстрее стоковых и сторонних сборок Turnip:** в реальных замерах на POCO F5 Pro обходит `Turnip_A6xx_A7xx_P1-Fix` по барьерам CPU (**`-66%`**, `0.21 мкс`), `part submits` (**`-56%`**, `18.39 мкс`), рендер-пассам (**`-33%`**, `2.01 мкс`), `vkQueueSubmit` (**`-33%`**, `0.60 мс / 23.08 мкс`) и времени GPU/кадра (**`-1.5…-2.2 мс`**).
-- **Свежайший 3-игровой PGO (`1.31 млрд` счётчиков, 100% совпадение всех горячих функций):** снят заново с нуля на *BotW* (30 FPS) + *Super Mario Odyssey* (60 FPS) + *Luigi's Mansion 3* поверх CPU/GPU патчей — включает горячий профиль и для рендера, и для компилятора шейдеров.
+- **Свежайший 3-игровой PGO (100% совпадение всех горячих функций):** снят заново с нуля на *BotW* (30 FPS) + *Super Mario Odyssey* (60 FPS) + *Luigi's Mansion 3* поверх всех CPU/GPU патчей `v1.1.16` — включает горячий профиль и для рендера, и для компилятора шейдеров.
 - **Чистое экономичное питание KGSL `TU_A730_PWR_CONSTRAINT=2` (база `v1.1.5`):** только контекстный `KGSL_CONTEXT_PWR_CONSTRAINT` без userspace-гувернёра и конфликтов со встроенным `GPU clock floor` эмулятора, ноль лишних ioctl; ручные режимы `=1` и `=0` сохранены.
 - **Проверенная выносливость в долгих сессиях:** в 20-минутном стресс-тесте *BotW* (в чехле, с включённым Wi-Fi и сотовой сетью) драйвер показал **`4.27 Вт`**, пик SoC **`74 °C`**, стабильные **`30.21 FPS`** в нагруженных сценах и **0 утечек ОЗУ** (`1700 → 2250 MiB`).
 
@@ -19,10 +19,10 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 
 | Файл | LTO | PGO | Для каких устройств и задач |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.15.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(свежий 3-игровой PGO: BotW + Mario + Luigi's Mansion 3, 1.31 млрд счётчиков)* |
-| **`Turnip-A730-v1.1.15-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.15-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
-| **`Turnip-A730-v1.1.15-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
+| **`Turnip-A730-v1.1.16.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — максимум плавности и минимум нагрева *(свежий 3-игровой PGO v1.1.16: BotW + Mario + Luigi's Mansion 3)* |
+| **`Turnip-A730-v1.1.16-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и совместимых **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.16-noLTO.zip`** | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
+| **`Turnip-A730-v1.1.16-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
 > Не поддерживаются: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(нет `ARMv8.5-A`)* и **SD 8 Elite** *(Adreno 830)*.
 
@@ -40,10 +40,10 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 | **Рендер-пассы (`passes`)** | `3.00 мкс` | `2.37 мкс` | **`2.01 мкс` (`-33%` к P1-Fix — рекорд!)** |
 | **Push-дескрипторы (`push descriptors`)** | `0.35 мкс` | `0.29 мкс` | **`0.29–0.31 мкс`** |
 | **Барьеры драйвера (`barriers`)** | `0.61 мкс` | `0.23 мкс` | **`0.21 мкс` (`-66%` к P1-Fix — рекорд!)** |
-| **Нагрузка GPU (`p50 / p90`)** | `23.60 / 25.69 мс` | `22.33 / 23.50 мс` | **`21.70–22.00 / 22.95–23.30 мс`** |
+| **Нагрузка GPU (`p50 / p90`)** | `23.60 / 25.69 мс` | `22.33 / 23.50 мс` | **`21.50–22.00 / 22.95–23.30 мс`** |
 | **Полный цикл `rec → GPU p90`** | `35.00 мс` *(> 33.3!)* | `27.71 мс` | **`27.15–27.40 мс` (запас `6 мс`!)** |
 | **Среднее потребление (долгий прогон)** | `4.73 Вт` *(6.7 мин)* | `4.48 Вт` *(10.7 мин)* | **`4.27 Вт`** *(20 мин в чехле + Wi-Fi/сеть, `1.38 Вт·ч`)* |
-| **Пиковая температура SoC** | `76 °C` | `71 °C` | **`74 °C`** *(за 20 мин в чехле, `0` утечек ОЗУ)* |
+| **Пиковая температура SoC** | `76 °C` | `71 °C` | **`72–74 °C`** *(за 20 мин в чехле, `0` утечек ОЗУ)* |
 
 **Super Mario Odyssey** *(60 к/с, 10 мин)*
 
@@ -55,11 +55,15 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 | **Полный цикл кадра (`p90`)** | `16.30–16.95 мс` | **`15.80 мс` (-0.50…1.15 мс)** |
 | **Среднее потребление / пик SoC** | — | **`3.28 Вт` / `64 °C`** *(0% троттлинга)* |
 
-### Что нового в `v1.1.15` («Clean BANDWIDTH Default, 5 Autotune Bug Fixes & Regression Cleanup»)
+### Что нового в `v1.1.16` («Zero-Syscall Submit, 1-in-64 Autotune Backoff, KGSL Fast-Path & Fresh 0-Mismatch 3-Game PGO»)
 
-- **Возврат стабильного `BANDWIDTH` по умолчанию (`0065`, `tu_autotune.h/cc` — Turnip A730):** убраны стартовые 20–30-секундные артефакты освещения и просадки из-за `PROFILED` по умолчанию в `v1.1.14`; `BANDWIDTH` снова работает «из коробки», а WFI-точный `PROFILED` (с безопасным GMEM-фоллбеком в очереди) оставлен опциональным через `TU_AUTOTUNE_ALGO=profiled`.
-- **Сохранены все 5 фиксов багов Mesa в `tu_autotune` + Zero-Alloc (`0065`):** фикс underflow `samples_end < samples_start` на Adreno 730 (защищает `BANDWIDTH` от ложных `~4.29B` сэмплов при preemption), фикс деления на ноль в `adaptive_average::get()`, защита от `map == nullptr`, zero-syscall `cached_now_ns` refresh в `reap_old_rp_histories()`, 16-слотовая inline-таблица и переиспользование несабмиченных `rp_entry_batch`.
-- **Сохранена чистка доказанных регрессов `0060` и `0066`:** возвращён 100% PGO-матч `v1.1.9` на `tu_update_descriptor_sets` (`push descriptors`) и чистый кэш пайплайнов без `+64 КБ` расщепления.
+- **Полная переработка `0065` (`tu_autotune.h/cc` — Turnip A730):** вырезаны ~550 строк лишнего кода `PROFILED` и 16-мс таймера `update_probe_window()` (убран false sharing рядом с `rp_mutex`); `reap_old_rp_histories()` вызывает `clock_gettime()` и обновляет изолированный `alignas(64) cached_now_ns` только раз в **1024 сабмита (~1.2 с)** (**−99.9% системных вызовов** в `vkQueueSubmit`); добавлен **адаптивный 1-из-64 backoff** в `BANDWIDTH::should_sample()` после 64 стабильных кадров (с мгновенным пробуждением при скачке draw-вызовов `>2×`, **−87.5% GPU-столлов `ZPASS_DONE`**); плотная 16-слотовая inline-таблица (`inline_hashes[16]` = 2 кэш-линии L1D + ленивый `overflow_rps`) и сохранены все 4 фикса багов Mesa (underflow `samples_end < samples_start` на A730, div-by-zero, `map == nullptr`, zero-syscall `last_use_ts`).
+- **Быстрый путь `kgsl_queue_submit()` (`kgsl_a730_tuning.py`, `tu_knl_kgsl.cc` — Turnip A730):** при `wait_count == 0` (~93% чанк-сабмитов) полностью пропускаются VLA, `kgsl_syncobj_merge()`, `switch` и `kgsl_syncobj_destroy()`; уже завершённые `KGSL_SYNCOBJ_STATE_TS` отсекаются через lock-free `kgsl_retired_cache_check()` без лишних ядерных `kgsl_command_syncpoint`.
+- **Свежий 0-mismatch 3-игровой PGO (`BotW + Super Mario Odyssey + Luigi's Mansion 3`):** возвращены все **626M** горячих счётчиков (`tu6_emit_vs_params`, `tu6_emit_vertex_input`, `tu_autotune`, `wait_timestamp_safe`), расширен CI-гейт `HOT_STALE`.
+
+### Что было добавлено в `v1.1.15` («Clean BANDWIDTH Default & Regression Cleanup»)
+
+- Возврат стабильного `BANDWIDTH` по умолчанию и чистка доказанных регрессов `0060` (`tu_update_descriptor_sets`) и `0066` (dead FS MRT strip).
 
 ### Что было добавлено в `v1.1.13` («Universal Tiling, Zero-Alloc Autotune & Dead FS Output Pack»)
 
@@ -194,7 +198,7 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 - **100% Native `FP32` Accuracy:** Zero precision downgrades, disabled effects, or visual hacks — full compatibility across the Nintendo Switch library, homebrew, DXVK, and VKD3D.
 - **Significantly faster than stock & third-party Turnip builds:** On POCO F5 Pro, beats `Turnip_A6xx_A7xx_P1-Fix` in CPU barriers (**`-66%`**, `0.21 us`), `part submits` (**`-56%`**, `18.39 us`), render passes (**`-33%`**, `2.01 us`), `vkQueueSubmit` (**`-33%`**, `0.60 ms / 23.08 us`), and GPU frame time (**`-1.5…-2.2 ms`**).
-- **Fresh 3-Game PGO (`1.31B` counts, 100% hot-function match):** Re-captured from scratch on *BotW* (30 fps) + *Super Mario Odyssey* (60 fps) + *Luigi's Mansion 3* — covering both rendering hot paths and the shader compiler.
+- **Fresh 3-Game PGO (100% hot-function match):** Re-captured from scratch on *BotW* (30 fps) + *Super Mario Odyssey* (60 fps) + *Luigi's Mansion 3* on top of all `v1.1.16` CPU/GPU patches — covering both rendering hot paths and the shader compiler.
 - **Clean `v1.1.5` KGSL Power (`TU_A730_PWR_CONSTRAINT=2`):** Context-only `KGSL_CONTEXT_PWR_CONSTRAINT` with zero userspace governor overhead and zero conflict with emulator `GPU clock floor`, zero extra ioctls; manual `=1` and `=0` overrides supported.
 - **Proven long-session endurance:** In a 20-minute *BotW* torture test (in a phone case, Wi-Fi & cellular ON), averaged **`4.27 W`**, **`74 °C`** peak SoC, locked **`30.21 FPS`** in heavy scenes, and **0 RAM leaks** (`1700 → 2250 MiB`).
 
@@ -202,10 +206,10 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 
 | File | LTO | PGO | Best For |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.15.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh 3-game PGO: BotW + Mario + Luigi's Mansion 3, 1.31B counts)* |
-| **`Turnip-A730-v1.1.15-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.15-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
-| **`Turnip-A730-v1.1.15-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
+| **`Turnip-A730-v1.1.16.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** — best smoothness & efficiency *(fresh 3-game PGO v1.1.16: BotW + Mario + Luigi's Mansion 3)* |
+| **`Turnip-A730-v1.1.16-noPGO.zip`** | Yes | No | **Universal** for any game and compatible **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.16-noLTO.zip`** | No | Yes | PGO fallback if a specific game dislikes Full LTO |
+| **`Turnip-A730-v1.1.16-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
 
 > Not supported: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(no `ARMv8.5-A`)* and **SD 8 Elite** *(Adreno 830)*.
 
@@ -223,10 +227,10 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 | **Render passes (`passes`)** | `3.00 us` | `2.37 us` | **`2.01 us` (`-33%` vs P1-Fix — record!)** |
 | **Push descriptors (`push descriptors`)** | `0.35 us` | `0.29 us` | **`0.29–0.31 us`** |
 | **CPU driver barriers (`barriers`)** | `0.61 us` | `0.23 us` | **`0.21 us` (`-66%` vs P1-Fix — record!)** |
-| **GPU busy (`p50 / p90`)** | `23.60 / 25.69 ms` | `22.33 / 23.50 ms` | **`21.70–22.00 / 22.95–23.30 ms`** |
+| **GPU busy (`p50 / p90`)** | `23.60 / 25.69 ms` | `22.33 / 23.50 ms` | **`21.50–22.00 / 22.95–23.30 ms`** |
 | **End-to-end `rec → GPU p90`** | `35.00 ms` *(> 33.3!)* | `27.71 ms` | **`27.15–27.40 ms` (`6 ms` headroom!)** |
 | **Average power draw (long run)** | `4.73 W` *(6.7 min)* | `4.48 W` *(10.7 min)* | **`4.27 W`** *(20 min in case + Wi-Fi/cellular, `1.38 Wh`)* |
-| **Peak SoC temperature** | `76 °C` | `71 °C` | **`74 °C`** *(20 min in case, `0` RAM leaks)* |
+| **Peak SoC temperature** | `76 °C` | `71 °C` | **`72–74 °C`** *(20 min in case, `0` RAM leaks)* |
 
 **Super Mario Odyssey** *(60 fps, 10 min)*
 
@@ -238,11 +242,15 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 | **Full frame pipeline (`p90`)** | `16.30–16.95 ms` | **`15.80 ms` (-0.50–1.15 ms)** |
 | **Average power / peak SoC** | — | **`3.28 W` / `64 °C`** *(0% throttling)* |
 
-### What's New in `v1.1.15` ("Clean BANDWIDTH Default, 5 Autotune Bug Fixes & Regression Cleanup")
+### What's New in `v1.1.16` ("Zero-Syscall Submit, 1-in-64 Autotune Backoff, KGSL Fast-Path & Fresh 0-Mismatch 3-Game PGO")
 
-- **Restored Safe `BANDWIDTH` Default (`0065`, `tu_autotune.h/cc` — Turnip A730):** Eliminates the 20–30s startup lighting artifacts and probing stalls caused by making `PROFILED` default in `v1.1.14`. `BANDWIDTH` is once again default out of the box, while the upgraded WFI-accurate `PROFILED` (with safe GMEM queue fallback) remains strictly opt-in via `TU_AUTOTUNE_ALGO=profiled`.
-- **Retains all 5 Mesa `tu_autotune` bug fixes + Zero-Alloc (`0065`):** Fixes Adreno 730 `samples_end < samples_start` preemption underflow (directly protecting `BANDWIDTH` from ~4.29B sample poisoning), `adaptive_average::get()` divide-by-zero, `map == nullptr` guard, zero-syscall `cached_now_ns` refresh in `reap_old_rp_histories()`, 16-slot inline RP map, and unsubmitted `rp_entry_batch` reuse.
-- **Retains removal of regressive `0060` & `0066`:** Restores 100% `v1.1.9` PGO match on `tu_update_descriptor_sets` (`push descriptors`) and eliminates `+64 KiB` pipeline cache bloat.
+- **Razor-Clean `0065` Rewrite (`tu_autotune.h/cc` — Turnip A730):** Strips ~550 lines of dead `PROFILED` bloat and the 16 ms `update_probe_window()` false-sharing timer next to `rp_mutex`; gates `reap_old_rp_histories()` on 1-in-1024 submits (~1.2 s) with an isolated `alignas(64) cached_now_ns` (**−99.9% `clock_gettime()` syscalls** on `vkQueueSubmit`); adds **adaptive 1-in-64 `BANDWIDTH` sampling backoff** after 64 steady frames (with instant wake-up on `>2×` draw-count spikes — **−87.5% `ZPASS_DONE` GPU stalls**); compacts the 16-slot inline RP map to dense `inline_hashes[16]` (2 L1D cache lines) + `inline_counts[16]` + lazy `overflow_rps`; retains all 4 Mesa bug fixes (Adreno 730 preemption sample underflow, `adaptive_average::get()` divide-by-zero, `map == nullptr` guard, zero-syscall `last_use_ts`).
+- **`kgsl_queue_submit()` Fast-Path (`kgsl_a730_tuning.py`, `tu_knl_kgsl.cc` — Turnip A730):** Fast-paths `wait_count == 0` (~93% of Peanuts chunk submits) to skip VLA, `kgsl_syncobj_merge()`, `switch`, and `kgsl_syncobj_destroy()`; skips kernel `kgsl_command_syncpoint` for already-retired `KGSL_SYNCOBJ_STATE_TS` via lock-free `kgsl_retired_cache_check()` (100% safe across queues and sparse `AUX` binds).
+- **Fresh 0-Mismatch 3-Game PGO (`BotW + Super Mario Odyssey + Luigi's Mansion 3`):** Recovers all **626M** hot counts discarded by the stale `v1.1.9` profile (`tu6_emit_vs_params`, `tu6_emit_vertex_input`, `tu_autotune`, `wait_timestamp_safe`) and expands the CI `HOT_STALE` gate to protect all hot paths.
+
+### Added in `v1.1.15` ("Clean BANDWIDTH Default & Regression Cleanup")
+
+- Restores safe `BANDWIDTH` default and retains removal of regressive `0060` (`tu_update_descriptor_sets`) and `0066` (dead FS MRT strip).
 
 ### Added in `v1.1.13` ("Universal Tiling")
 

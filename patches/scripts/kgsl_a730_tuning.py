@@ -350,3 +350,157 @@ replace(
                   g_kgsl_pwr_batch_flag.load(std::memory_order_relaxed),''',
     'Set configurable KGSL_CMDBATCH_PWR_CONSTRAINT on GPU command batch submit (branchless, atomic)',
 )
+
+# 5. Fast-path wait_count == 0 (~93% of chunk submits) and skip kernel syncpoint for already-retired KGSL timestamps.
+replace(
+    'src/freedreno/vulkan/tu_knl_kgsl.cc',
+    '''   const struct kgsl_syncobj *wait_semaphores[wait_count];
+   for (uint32_t i = 0; i < wait_count; i++) {
+      wait_semaphores[i] = &container_of(waits[i].sync, struct vk_kgsl_syncobj, vk)->syncobj;
+   }
+
+   struct kgsl_syncobj wait_sync;
+   result = kgsl_syncobj_merge(queue->device, wait_semaphores, wait_count, &wait_sync);
+   if (result != VK_SUCCESS)
+      return result;
+   assert(wait_sync.state != KGSL_SYNCOBJ_STATE_UNSIGNALED); // Would wait forever
+
+   if (u_trace_submission_data) {
+      mtx_lock(&queue->device->kgsl_profiling_mutex);
+      result =
+         tu_suballoc_bo_alloc(&u_trace_submission_data->kgsl.timestamp_bo, &queue->device->kgsl_profiling_suballoc,
+                              sizeof(struct kgsl_cmdbatch_profiling_buffer), 4);
+      mtx_unlock(&queue->device->kgsl_profiling_mutex);
+      if (result != VK_SUCCESS) {
+         kgsl_syncobj_destroy(&wait_sync);
+         return result;
+      }
+   }''',
+    '''   struct kgsl_syncobj wait_sync;
+   bool has_wait_sync = false;
+   if (unlikely(wait_count > 0)) {
+      const struct kgsl_syncobj *wait_semaphores[wait_count];
+      for (uint32_t i = 0; i < wait_count; i++) {
+         wait_semaphores[i] = &container_of(waits[i].sync, struct vk_kgsl_syncobj, vk)->syncobj;
+      }
+
+      result = kgsl_syncobj_merge(queue->device, wait_semaphores, wait_count, &wait_sync);
+      if (result != VK_SUCCESS)
+         return result;
+      assert(wait_sync.state != KGSL_SYNCOBJ_STATE_UNSIGNALED); // Would wait forever
+      has_wait_sync = true;
+   }
+
+   if (u_trace_submission_data) {
+      mtx_lock(&queue->device->kgsl_profiling_mutex);
+      result =
+         tu_suballoc_bo_alloc(&u_trace_submission_data->kgsl.timestamp_bo, &queue->device->kgsl_profiling_suballoc,
+                              sizeof(struct kgsl_cmdbatch_profiling_buffer), 4);
+      mtx_unlock(&queue->device->kgsl_profiling_mutex);
+      if (result != VK_SUCCESS) {
+         if (has_wait_sync)
+            kgsl_syncobj_destroy(&wait_sync);
+         return result;
+      }
+   }''',
+    'Skip kgsl_syncobj_merge/VLA when wait_count == 0 in kgsl_queue_submit',
+)
+
+replace(
+    'src/freedreno/vulkan/tu_knl_kgsl.cc',
+    '''   switch (wait_sync.state) {
+   case KGSL_SYNCOBJ_STATE_SIGNALED:
+      break;
+
+   case KGSL_SYNCOBJ_STATE_TS:
+      ts.context_id = wait_sync.queue->msm_queue_id;
+      ts.timestamp = wait_sync.timestamp;
+
+      has_sync = true;
+      sync.type = KGSL_CMD_SYNCPOINT_TYPE_TIMESTAMP;
+      sync.priv = reinterpret_cast<uintptr_t>(&ts);
+      sync.size = sizeof(ts);
+      break;
+
+   case KGSL_SYNCOBJ_STATE_FD:
+      fn.fd = wait_sync.fd;
+
+      has_sync = true;
+      sync.type = KGSL_CMD_SYNCPOINT_TYPE_FENCE;
+      sync.priv = reinterpret_cast<uintptr_t>(&fn);
+      sync.size = sizeof(fn);
+      break;
+
+   default:
+      UNREACHABLE("invalid syncobj state");
+   }''',
+    '''   if (unlikely(has_wait_sync)) {
+      switch (wait_sync.state) {
+      case KGSL_SYNCOBJ_STATE_SIGNALED:
+         break;
+
+      case KGSL_SYNCOBJ_STATE_TS:
+         if (!kgsl_retired_cache_check(wait_sync.queue->msm_queue_id, wait_sync.timestamp)) {
+            ts.context_id = wait_sync.queue->msm_queue_id;
+            ts.timestamp = wait_sync.timestamp;
+
+            has_sync = true;
+            sync.type = KGSL_CMD_SYNCPOINT_TYPE_TIMESTAMP;
+            sync.priv = reinterpret_cast<uintptr_t>(&ts);
+            sync.size = sizeof(ts);
+         }
+         break;
+
+      case KGSL_SYNCOBJ_STATE_FD:
+         fn.fd = wait_sync.fd;
+
+         has_sync = true;
+         sync.type = KGSL_CMD_SYNCPOINT_TYPE_FENCE;
+         sync.priv = reinterpret_cast<uintptr_t>(&fn);
+         sync.size = sizeof(fn);
+         break;
+
+      default:
+         UNREACHABLE("invalid syncobj state");
+      }
+   }''',
+    'Guard wait_sync switch and elide kernel syncpoint for retired KGSL timestamps',
+)
+
+replace(
+    'src/freedreno/vulkan/tu_knl_kgsl.cc',
+    '''      if (ret) {
+         kgsl_syncobj_destroy(&wait_sync);
+         result = vk_device_set_lost(&queue->device->vk, "submit failed: %s\\n", strerror(error));''',
+    '''      if (ret) {
+         if (has_wait_sync)
+            kgsl_syncobj_destroy(&wait_sync);
+         result = vk_device_set_lost(&queue->device->vk, "submit failed: %s\\n", strerror(error));''',
+    'Guard wait_sync destroy on GPU command error',
+)
+
+replace(
+    'src/freedreno/vulkan/tu_knl_kgsl.cc',
+    '''         if (ret) {
+            const int error = errno;
+            kgsl_syncobj_destroy(&wait_sync);
+            result = vk_device_set_lost(&queue->device->vk, "bind submit failed: %s\\n", strerror(error));''',
+    '''         if (ret) {
+            const int error = errno;
+            if (has_wait_sync)
+               kgsl_syncobj_destroy(&wait_sync);
+            result = vk_device_set_lost(&queue->device->vk, "bind submit failed: %s\\n", strerror(error));''',
+    'Guard wait_sync destroy on bind submit error',
+)
+
+replace(
+    'src/freedreno/vulkan/tu_knl_kgsl.cc',
+    '''   kgsl_syncobj_destroy(&wait_sync);
+
+   p_atomic_set(&queue->fence, timestamp);''',
+    '''   if (unlikely(has_wait_sync))
+      kgsl_syncobj_destroy(&wait_sync);
+
+   p_atomic_set(&queue->fence, timestamp);''',
+    'Guard wait_sync destroy on kgsl_queue_submit success',
+)
