@@ -20,8 +20,8 @@
 - **Быстрый путь `kgsl_queue_submit()` (`kgsl_a730_tuning.py`, `tu_knl_kgsl.cc` — Turnip A730):**
   - При `wait_count == 0` (~93% чанк-сабмитов Peanuts) полностью пропускаются VLA, `kgsl_syncobj_merge()`, `switch` и `kgsl_syncobj_destroy()`.
   - Для `KGSL_SYNCOBJ_STATE_TS` проверяется lock-free `kgsl_retired_cache_check()` — уже завершённые на GPU timestamps не передаются лишний раз в ядерный `kgsl_command_syncpoint` (100% безопасно для всех очередей и sparse `AUX`).
-- **Свежий 0-mismatch 3-игровой PGO (`BotW + Super Mario Odyssey + Luigi's Mansion 3`):**
-  - Возвращены все **626 миллионов** горячих счётчиков, которые отбрасывал старый профиль `v1.1.9` (`tu6_emit_vs_params` 511M, `tu6_emit_vertex_input` 102M, `tu_autotune` 13M, `wait_timestamp_safe` 0.65M), а CI-гейт `HOT_STALE` расширен на все ключевые горячие функции.
+- **Свежий 0-mismatch 3-игровой PGO (`BotW + Super Mario Odyssey + Luigi's Mansion 3`, пик `1.09 млрд`, всего `20.4 млрд` счётчиков):**
+  - Записан с нуля на сборке `v1.1.16`: возвращены все **626 миллионов** горячих счётчиков, которые отбрасывал старый профиль `v1.1.9` (`tu6_emit_vs_params` 511M, `tu6_emit_vertex_input` 102M, `tu_autotune` 13M, `wait_timestamp_safe` 0.65M), а CI-гейт `HOT_STALE` расширен на все ключевые горячие функции (`0` устаревших функций по всему драйверу).
 
 ## Основные изменения серии v1.1 (включая v1.1.2–v1.1.15)
 
@@ -43,7 +43,7 @@
 1. Скачайте `.zip` и не распаковывайте его.
 2. **Peanuts › Settings › Graphics › GPU driver › From a file › Pick a zip file.**
 3. Никаких переменных в **Extra environment** прописывать не нужно — чистый экономичный режим `TU_A730_PWR_CONSTRAINT=2` включён по умолчанию (при желании можно вручную задать `=1` или `=0`; для *Pokémon S/V* опционально `TU_UBO_SUBVEC4_LDC=1`).
-4. Кэш шейдеров от `v1.1.5–v1.1.10` полностью совместим.
+4. Кэш шейдеров от `v1.1.13–v1.1.15` полностью совместим (0 пересборки шейдеров).
 
 ## Авторы и благодарности
 
