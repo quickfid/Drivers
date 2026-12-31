@@ -870,8 +870,8 @@
     "targets": [
       "a730"
     ],
-    "summary": "ir3/legalize: keep the reconvergence (jp) block after a backwards getone/getlast subgroup scan loop in opt_jump() so exiting lanes wake properly (davdxpx / peanuts-turnip)",
-    "ru": "Фикс выхода потоков из цикла subgroup scan (subgroupExclusiveAdd и др.) в конце ветки if в ir3_legalize/opt_jump(): сохраняет точку реконвергенции (jp), чтобы вышедшие потоки не засыпали навсегда (автор davdxpx / peanuts-turnip)",
+    "summary": "ir3/legalize: keep the reconvergence (jp) block after a backwards getone/getlast subgroup scan loop in opt_jump(), and replace a sole fallthrough jump in a scan-loop exit block with a nop via is_scan_loop_exit() so mark_jp() never sees an empty block (davdxpx / peanuts-turnip pn11)",
+    "ru": "Фикс выхода потоков из цикла subgroup scan (subgroupExclusiveAdd и др.) в ir3_legalize/opt_jump(): сохраняет точку реконвергенции (jp) и заменяет единственный fallthrough-прыжок на nop через is_scan_loop_exit(), чтобы mark_jp() не падал на пустом блоке (автор davdxpx / peanuts-turnip pn11)",
     "added_after": "1.1.16",
     "kind": "render"
   },

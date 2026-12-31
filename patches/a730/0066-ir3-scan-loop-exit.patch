@@ -1,6 +1,5 @@
 From: davdxpx <peanuts-turnip>
 Subject: ir3: keep the end of a scan loop as a reconvergence point
-Author: davdxpx (peanuts-turnip commit d8cd1b61fa47b33f01b68fc3329c78f0bc14fccbc44af08d5b196f195522a150)
 SPDX-License-Identifier: GPL-3.0-only
 
 The loop of a scan ends in a backwards getone. The threads that leave the loop
@@ -9,13 +8,16 @@ last thing in a branch, the block behind the loop was only a jump, and opt_jump(
 removed it together with its (jp). Those threads never ran again, and later
 subgroup operations and barriers went on without them.
 
-Leave the jump out of such a loop alone.
+Leave the jump out of such a loop alone, and replace a target block's sole
+fallthrough jump with a nop so mark_jp() always has an instruction for (jp)
+instead of seeing an empty block. verify/gpu/subgroup.comp has the case.
 
 ---
 diff --git a/src/freedreno/ir3/ir3_legalize.c b/src/freedreno/ir3/ir3_legalize.c
+index e0667a1..7d28cf9 100644
 --- a/src/freedreno/ir3/ir3_legalize.c
 +++ b/src/freedreno/ir3/ir3_legalize.c
-@@ -1137,6 +1137,26 @@
+@@ -1141,6 +1141,52 @@ is_invertible_branch(struct ir3_instruction *instr)
     }
  }
  
@@ -39,10 +41,36 @@ diff --git a/src/freedreno/ir3/ir3_legalize.c b/src/freedreno/ir3/ir3_legalize.c
 +          prev->cat0.target->index <= block->index;
 +}
 +
++/* Keep a block non-empty when an incoming edge is a jump right behind a
++ * backwards getone/getlast so mark_jp() always has an instruction for (jp).
++ */
++static bool
++is_scan_loop_exit(struct ir3_block *block)
++{
++   for (unsigned i = 0; i < block->predecessors_count; i++) {
++      struct ir3_block *pred = block->predecessors[i];
++      if (pred->successors[0] != block || list_is_empty(&pred->instr_list))
++         continue;
++
++      struct ir3_instruction *last =
++         list_last_entry(&pred->instr_list, struct ir3_instruction, node);
++      if (last->opc == OPC_JUMP) {
++         if (last->node.prev == &pred->instr_list)
++            continue;
++         last = list_entry(last->node.prev, struct ir3_instruction, node);
++      }
++      if (is_terminator(last) && last->cat0.target &&
++          !is_invertible_branch(last) &&
++          last->cat0.target->index <= pred->index)
++         return true;
++   }
++   return false;
++}
++
  static bool
  opt_jump(struct ir3 *ir)
  {
-@@ -1154,7 +1174,7 @@
+@@ -1158,7 +1204,7 @@ opt_jump(struct ir3 *ir)
        block->physical_predecessors_count = 0;
  
        foreach_instr (instr, &block->instr_list) {
@@ -51,3 +79,13 @@ diff --git a/src/freedreno/ir3/ir3_legalize.c b/src/freedreno/ir3/ir3_legalize.c
              continue;
  
           struct ir3_block *tblock = resolve_dest_block(instr->cat0.target);
+@@ -1203,7 +1249,8 @@ opt_jump(struct ir3 *ir)
+             struct ir3_instruction *other = jumps[1 - i];
+             if (other) {
+                other->flags |= sync;
+-            } else if (sync) {
++            } else if (sync || (list_is_singular(&block->instr_list) &&
++                                is_scan_loop_exit(block))) {
+                struct ir3_builder build =
+                   ir3_builder_at(ir3_before_instr(jumps[i]));
+                ir3_NOP(&build)->flags |= sync;
