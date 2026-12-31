@@ -1,0 +1,477 @@
+From: Turnip A730 <turnip-a730@local>
+Subject: [PATCH] vk/runtime: fast-skip vk_dynamic_graphics_state_copy via register-cached bitset and half-word masks
+
+Cache src->set[0..2] in local registers at entry to eliminate aliasing reloads
+after every dst field write, add an empty-bitset early exit (preserving
+unconditional rasterization_order_access propagation), guard the 65 state
+checks with 5 predictable 16-bit half-word masks backed by STATIC_ASSERTs,
+and coalesce repeated multi-field bit checks (RS_DEPTH_BIAS_FACTORS,
+RS_LINE_STIPPLE, FSR).
+
+Note: reorders DR_ENABLE (bit 16) into the upper half of word 0 and
+CB_BLEND_ADVANCED (bit 64) into word 2 so every state strictly matches its
+guard mask without dropping out-of-order states.
+
+---
+diff --git a/src/vulkan/runtime/vk_graphics_state.c b/src/vulkan/runtime/vk_graphics_state.c
+index 9ec4eb6..5882707 100644
+--- a/src/vulkan/runtime/vk_graphics_state.c
++++ b/src/vulkan/runtime/vk_graphics_state.c
+@@ -2203,8 +2203,41 @@ void
+ vk_dynamic_graphics_state_copy(struct vk_dynamic_graphics_state *dst,
+                                const struct vk_dynamic_graphics_state *src)
+ {
++   STATIC_ASSERT(BITSET_WORDBITS == 32);
++   STATIC_ASSERT(ARRAY_SIZE(src->set) == 3);
++   STATIC_ASSERT(MESA_VK_DYNAMIC_GRAPHICS_STATE_ENUM_MAX == 65);
++   STATIC_ASSERT(MESA_VK_DYNAMIC_DR_RECTANGLES < 16);
++   STATIC_ASSERT(MESA_VK_DYNAMIC_DR_MODE < 16);
++   STATIC_ASSERT(MESA_VK_DYNAMIC_DR_ENABLE >= 16 &&
++                 MESA_VK_DYNAMIC_DR_ENABLE < 32);
++   STATIC_ASSERT(MESA_VK_DYNAMIC_RS_LINE_MODE < 32);
++   STATIC_ASSERT(MESA_VK_DYNAMIC_RS_LINE_STIPPLE_ENABLE >= 32 &&
++                 MESA_VK_DYNAMIC_RS_LINE_STIPPLE_ENABLE < 48);
++   STATIC_ASSERT(MESA_VK_DYNAMIC_DS_STENCIL_OP < 48);
++   STATIC_ASSERT(MESA_VK_DYNAMIC_DS_STENCIL_COMPARE_MASK >= 48 &&
++                 MESA_VK_DYNAMIC_DS_STENCIL_COMPARE_MASK < 64);
++   STATIC_ASSERT(MESA_VK_DYNAMIC_COLOR_ATTACHMENT_MAP < 64);
++   STATIC_ASSERT(MESA_VK_DYNAMIC_CB_BLEND_ADVANCED >= 64);
++
++   /* Load src->set once into local registers so dst writes cannot force
++    * aliasing reloads across all state checks.
++    */
++   const BITSET_WORD src_set[3] = {
++      src->set[0],
++      src->set[1],
++      src->set[2],
++   };
++
++   /* rasterization_order_access is not dynamic state, so propagate it
++    * unconditionally when copying (e.g., secondary command buffer execution).
++    */
++   dst->rasterization_order_access = src->rasterization_order_access;
++
++   if ((src_set[0] | src_set[1] | src_set[2]) == 0)
++      return;
++
+ #define IS_SET_IN_SRC(STATE) \
+-   BITSET_TEST(src->set, MESA_VK_DYNAMIC_##STATE)
++   BITSET_TEST(src_set, MESA_VK_DYNAMIC_##STATE)
+ 
+ #define COPY_MEMBER(STATE, state) \
+    SET_DYN_VALUE(dst, STATE, state, src->state)
+@@ -2215,205 +2248,218 @@ vk_dynamic_graphics_state_copy(struct vk_dynamic_graphics_state *dst,
+ #define COPY_IF_SET(STATE, state) \
+    if (IS_SET_IN_SRC(STATE)) SET_DYN_VALUE(dst, STATE, state, src->state)
+ 
+-   if (IS_SET_IN_SRC(VI)) {
+-      assert(dst->vi != NULL);
+-      COPY_MEMBER(VI, vi->bindings_valid);
+-      u_foreach_bit(b, src->vi->bindings_valid) {
+-         COPY_MEMBER(VI, vi->bindings[b].stride);
+-         COPY_MEMBER(VI, vi->bindings[b].input_rate);
+-         COPY_MEMBER(VI, vi->bindings[b].divisor);
++   if (src_set[0] & 0x0000FFFFu) {
++      if (IS_SET_IN_SRC(VI)) {
++         assert(dst->vi != NULL);
++         COPY_MEMBER(VI, vi->bindings_valid);
++         u_foreach_bit(b, src->vi->bindings_valid) {
++            COPY_MEMBER(VI, vi->bindings[b].stride);
++            COPY_MEMBER(VI, vi->bindings[b].input_rate);
++            COPY_MEMBER(VI, vi->bindings[b].divisor);
++         }
++         COPY_MEMBER(VI, vi->attributes_valid);
++         u_foreach_bit(a, src->vi->attributes_valid) {
++            COPY_MEMBER(VI, vi->attributes[a].binding);
++            COPY_MEMBER(VI, vi->attributes[a].format);
++            COPY_MEMBER(VI, vi->attributes[a].offset);
++         }
+       }
+-      COPY_MEMBER(VI, vi->attributes_valid);
+-      u_foreach_bit(a, src->vi->attributes_valid) {
+-         COPY_MEMBER(VI, vi->attributes[a].binding);
+-         COPY_MEMBER(VI, vi->attributes[a].format);
+-         COPY_MEMBER(VI, vi->attributes[a].offset);
++
++      if (IS_SET_IN_SRC(VI_BINDINGS_VALID))
++         COPY_MEMBER(VI_BINDINGS_VALID, vi_bindings_valid);
++
++      if (IS_SET_IN_SRC(VI_BINDING_STRIDES)) {
++         assert(IS_SET_IN_SRC(VI_BINDINGS_VALID));
++         u_foreach_bit(a, src->vi_bindings_valid) {
++            COPY_MEMBER(VI_BINDING_STRIDES, vi_binding_strides[a]);
++         }
+       }
+-   }
+ 
+-   if (IS_SET_IN_SRC(VI_BINDINGS_VALID))
+-      COPY_MEMBER(VI_BINDINGS_VALID, vi_bindings_valid);
++      COPY_IF_SET(IA_PRIMITIVE_TOPOLOGY, ia.primitive_topology);
++      COPY_IF_SET(IA_PRIMITIVE_RESTART_ENABLE, ia.primitive_restart_enable);
++      COPY_IF_SET(TS_PATCH_CONTROL_POINTS, ts.patch_control_points);
++      COPY_IF_SET(TS_DOMAIN_ORIGIN, ts.domain_origin);
+ 
+-   if (IS_SET_IN_SRC(VI_BINDING_STRIDES)) {
+-      assert(IS_SET_IN_SRC(VI_BINDINGS_VALID));
+-      u_foreach_bit(a, src->vi_bindings_valid) {
+-         COPY_MEMBER(VI_BINDING_STRIDES, vi_binding_strides[a]);
++      COPY_IF_SET(VP_VIEWPORT_COUNT, vp.viewport_count);
++      if (IS_SET_IN_SRC(VP_VIEWPORTS)) {
++         assert(IS_SET_IN_SRC(VP_VIEWPORT_COUNT));
++         COPY_ARRAY(VP_VIEWPORTS, vp.viewports, src->vp.viewport_count);
+       }
+-   }
+ 
+-   COPY_IF_SET(IA_PRIMITIVE_TOPOLOGY, ia.primitive_topology);
+-   COPY_IF_SET(IA_PRIMITIVE_RESTART_ENABLE, ia.primitive_restart_enable);
+-   COPY_IF_SET(TS_PATCH_CONTROL_POINTS, ts.patch_control_points);
+-   COPY_IF_SET(TS_DOMAIN_ORIGIN, ts.domain_origin);
+-
+-   COPY_IF_SET(VP_VIEWPORT_COUNT, vp.viewport_count);
+-   if (IS_SET_IN_SRC(VP_VIEWPORTS)) {
+-      assert(IS_SET_IN_SRC(VP_VIEWPORT_COUNT));
+-      COPY_ARRAY(VP_VIEWPORTS, vp.viewports, src->vp.viewport_count);
+-   }
+-
+-   COPY_IF_SET(VP_SCISSOR_COUNT, vp.scissor_count);
+-   if (IS_SET_IN_SRC(VP_SCISSORS)) {
+-      assert(IS_SET_IN_SRC(VP_SCISSOR_COUNT));
+-      COPY_ARRAY(VP_SCISSORS, vp.scissors, src->vp.scissor_count);
+-   }
+-
+-   COPY_IF_SET(VP_DEPTH_CLIP_NEGATIVE_ONE_TO_ONE,
+-               vp.depth_clip_negative_one_to_one);
+-
+-   if (IS_SET_IN_SRC(VP_DEPTH_CLAMP_RANGE)) {
+-      COPY_MEMBER(VP_DEPTH_CLAMP_RANGE, vp.depth_clamp_mode);
+-      COPY_MEMBER(VP_DEPTH_CLAMP_RANGE, vp.depth_clamp_range.minDepthClamp);
+-      COPY_MEMBER(VP_DEPTH_CLAMP_RANGE, vp.depth_clamp_range.maxDepthClamp);
+-   }
+-
+-   COPY_IF_SET(DR_ENABLE, dr.enable);
+-   COPY_IF_SET(DR_MODE, dr.mode);
+-   if (IS_SET_IN_SRC(DR_RECTANGLES)) {
+-      COPY_MEMBER(DR_RECTANGLES, dr.rectangle_count);
+-      COPY_ARRAY(DR_RECTANGLES, dr.rectangles, src->dr.rectangle_count);
+-   }
+-
+-   COPY_IF_SET(RS_RASTERIZER_DISCARD_ENABLE, rs.rasterizer_discard_enable);
+-   COPY_IF_SET(RS_DEPTH_CLAMP_ENABLE, rs.depth_clamp_enable);
+-   COPY_IF_SET(RS_DEPTH_CLIP_ENABLE, rs.depth_clip_enable);
+-   COPY_IF_SET(RS_POLYGON_MODE, rs.polygon_mode);
+-   COPY_IF_SET(RS_CULL_MODE, rs.cull_mode);
+-   COPY_IF_SET(RS_FRONT_FACE, rs.front_face);
+-   COPY_IF_SET(RS_CONSERVATIVE_MODE, rs.conservative_mode);
+-   COPY_IF_SET(RS_EXTRA_PRIMITIVE_OVERESTIMATION_SIZE,
+-               rs.extra_primitive_overestimation_size);
+-   COPY_IF_SET(RS_RASTERIZATION_ORDER_AMD, rs.rasterization_order_amd);
+-   COPY_IF_SET(RS_PROVOKING_VERTEX, rs.provoking_vertex);
+-   COPY_IF_SET(RS_RASTERIZATION_STREAM, rs.rasterization_stream);
+-   COPY_IF_SET(RS_DEPTH_BIAS_ENABLE, rs.depth_bias.enable);
+-   COPY_IF_SET(RS_DEPTH_BIAS_FACTORS, rs.depth_bias.constant_factor);
+-   COPY_IF_SET(RS_DEPTH_BIAS_FACTORS, rs.depth_bias.clamp);
+-   COPY_IF_SET(RS_DEPTH_BIAS_FACTORS, rs.depth_bias.slope_factor);
+-   COPY_IF_SET(RS_DEPTH_BIAS_FACTORS, rs.depth_bias.representation);
+-   COPY_IF_SET(RS_DEPTH_BIAS_FACTORS, rs.depth_bias.exact);
+-   COPY_IF_SET(RS_LINE_WIDTH, rs.line.width);
+-   COPY_IF_SET(RS_LINE_MODE, rs.line.mode);
+-   COPY_IF_SET(RS_LINE_STIPPLE_ENABLE, rs.line.stipple.enable);
+-   COPY_IF_SET(RS_LINE_STIPPLE, rs.line.stipple.factor);
+-   COPY_IF_SET(RS_LINE_STIPPLE, rs.line.stipple.pattern);
+-
+-   COPY_IF_SET(FSR, fsr.fragment_size.width);
+-   COPY_IF_SET(FSR, fsr.fragment_size.height);
+-   COPY_IF_SET(FSR, fsr.combiner_ops[0]);
+-   COPY_IF_SET(FSR, fsr.combiner_ops[1]);
+-
+-   COPY_IF_SET(MS_RASTERIZATION_SAMPLES, ms.rasterization_samples);
+-   COPY_IF_SET(MS_SAMPLE_MASK, ms.sample_mask);
+-   COPY_IF_SET(MS_ALPHA_TO_COVERAGE_ENABLE, ms.alpha_to_coverage_enable);
+-   COPY_IF_SET(MS_ALPHA_TO_ONE_ENABLE, ms.alpha_to_one_enable);
+-   COPY_IF_SET(MS_SAMPLE_LOCATIONS_ENABLE, ms.sample_locations_enable);
+-
+-   if (IS_SET_IN_SRC(MS_SAMPLE_LOCATIONS)) {
+-      assert(dst->ms.sample_locations != NULL);
+-      COPY_MEMBER(MS_SAMPLE_LOCATIONS, ms.sample_locations->per_pixel);
+-      COPY_MEMBER(MS_SAMPLE_LOCATIONS, ms.sample_locations->grid_size.width);
+-      COPY_MEMBER(MS_SAMPLE_LOCATIONS, ms.sample_locations->grid_size.height);
+-      const uint32_t sl_count = src->ms.sample_locations->per_pixel *
+-                                src->ms.sample_locations->grid_size.width *
+-                                src->ms.sample_locations->grid_size.height;
+-      COPY_ARRAY(MS_SAMPLE_LOCATIONS, ms.sample_locations->locations, sl_count);
+-   }
+-
+-   COPY_IF_SET(DS_DEPTH_TEST_ENABLE, ds.depth.test_enable);
+-   COPY_IF_SET(DS_DEPTH_WRITE_ENABLE, ds.depth.write_enable);
+-   COPY_IF_SET(DS_DEPTH_COMPARE_OP, ds.depth.compare_op);
+-   COPY_IF_SET(DS_DEPTH_BOUNDS_TEST_ENABLE, ds.depth.bounds_test.enable);
+-   if (IS_SET_IN_SRC(DS_DEPTH_BOUNDS_TEST_BOUNDS)) {
+-      COPY_MEMBER(DS_DEPTH_BOUNDS_TEST_BOUNDS, ds.depth.bounds_test.min);
+-      COPY_MEMBER(DS_DEPTH_BOUNDS_TEST_BOUNDS, ds.depth.bounds_test.max);
+-   }
+-
+-   COPY_IF_SET(DS_STENCIL_TEST_ENABLE, ds.stencil.test_enable);
+-   if (IS_SET_IN_SRC(DS_STENCIL_OP)) {
+-      COPY_MEMBER(DS_STENCIL_OP, ds.stencil.front.op.fail);
+-      COPY_MEMBER(DS_STENCIL_OP, ds.stencil.front.op.pass);
+-      COPY_MEMBER(DS_STENCIL_OP, ds.stencil.front.op.depth_fail);
+-      COPY_MEMBER(DS_STENCIL_OP, ds.stencil.front.op.compare);
+-      COPY_MEMBER(DS_STENCIL_OP, ds.stencil.back.op.fail);
+-      COPY_MEMBER(DS_STENCIL_OP, ds.stencil.back.op.pass);
+-      COPY_MEMBER(DS_STENCIL_OP, ds.stencil.back.op.depth_fail);
+-      COPY_MEMBER(DS_STENCIL_OP, ds.stencil.back.op.compare);
+-   }
+-   if (IS_SET_IN_SRC(DS_STENCIL_COMPARE_MASK)) {
+-      COPY_MEMBER(DS_STENCIL_COMPARE_MASK, ds.stencil.front.compare_mask);
+-      COPY_MEMBER(DS_STENCIL_COMPARE_MASK, ds.stencil.back.compare_mask);
+-   }
+-   if (IS_SET_IN_SRC(DS_STENCIL_WRITE_MASK)) {
+-      COPY_MEMBER(DS_STENCIL_WRITE_MASK, ds.stencil.front.write_mask);
+-      COPY_MEMBER(DS_STENCIL_WRITE_MASK, ds.stencil.back.write_mask);
+-   }
+-   if (IS_SET_IN_SRC(DS_STENCIL_REFERENCE)) {
+-      COPY_MEMBER(DS_STENCIL_REFERENCE, ds.stencil.front.reference);
+-      COPY_MEMBER(DS_STENCIL_REFERENCE, ds.stencil.back.reference);
+-   }
+-
+-   COPY_IF_SET(CB_LOGIC_OP_ENABLE, cb.logic_op_enable);
+-   COPY_IF_SET(CB_LOGIC_OP, cb.logic_op);
+-   COPY_IF_SET(CB_ATTACHMENT_COUNT, cb.attachment_count);
+-   COPY_IF_SET(CB_COLOR_WRITE_ENABLES, cb.color_write_enables);
+-   if (IS_SET_IN_SRC(CB_BLEND_ENABLES)) {
+-      for (uint32_t a = 0; a < src->cb.attachment_count; a++)
+-         COPY_MEMBER(CB_BLEND_ENABLES, cb.attachments[a].blend_enable);
+-   }
+-   if (IS_SET_IN_SRC(CB_BLEND_EQUATIONS)) {
+-      for (uint32_t a = 0; a < src->cb.attachment_count; a++) {
+-         COPY_MEMBER(CB_BLEND_EQUATIONS,
+-                     cb.attachments[a].src_color_blend_factor);
+-         COPY_MEMBER(CB_BLEND_EQUATIONS,
+-                     cb.attachments[a].dst_color_blend_factor);
+-         COPY_MEMBER(CB_BLEND_EQUATIONS,
+-                     cb.attachments[a].src_alpha_blend_factor);
+-         COPY_MEMBER(CB_BLEND_EQUATIONS,
+-                     cb.attachments[a].dst_alpha_blend_factor);
+-         COPY_MEMBER(CB_BLEND_EQUATIONS, cb.attachments[a].color_blend_op);
+-         COPY_MEMBER(CB_BLEND_EQUATIONS, cb.attachments[a].alpha_blend_op);
++      COPY_IF_SET(VP_SCISSOR_COUNT, vp.scissor_count);
++      if (IS_SET_IN_SRC(VP_SCISSORS)) {
++         assert(IS_SET_IN_SRC(VP_SCISSOR_COUNT));
++         COPY_ARRAY(VP_SCISSORS, vp.scissors, src->vp.scissor_count);
++      }
++
++      COPY_IF_SET(VP_DEPTH_CLIP_NEGATIVE_ONE_TO_ONE,
++                  vp.depth_clip_negative_one_to_one);
++
++      if (IS_SET_IN_SRC(VP_DEPTH_CLAMP_RANGE)) {
++         COPY_MEMBER(VP_DEPTH_CLAMP_RANGE, vp.depth_clamp_mode);
++         COPY_MEMBER(VP_DEPTH_CLAMP_RANGE, vp.depth_clamp_range.minDepthClamp);
++         COPY_MEMBER(VP_DEPTH_CLAMP_RANGE, vp.depth_clamp_range.maxDepthClamp);
++      }
++
++      COPY_IF_SET(DR_MODE, dr.mode);
++      if (IS_SET_IN_SRC(DR_RECTANGLES)) {
++         COPY_MEMBER(DR_RECTANGLES, dr.rectangle_count);
++         COPY_ARRAY(DR_RECTANGLES, dr.rectangles, src->dr.rectangle_count);
+       }
+    }
+-   if (IS_SET_IN_SRC(CB_WRITE_MASKS)) {
+-      for (uint32_t a = 0; a < src->cb.attachment_count; a++)
+-         COPY_MEMBER(CB_WRITE_MASKS, cb.attachments[a].write_mask);
+-   }
+-   if (IS_SET_IN_SRC(CB_BLEND_CONSTANTS))
+-      COPY_ARRAY(CB_BLEND_CONSTANTS, cb.blend_constants, 4);
+-
+-   if (IS_SET_IN_SRC(CB_BLEND_ADVANCED)) {
+-      for (uint32_t a = 0; a < src->cb.attachment_count; a++) {
+-         COPY_MEMBER(CB_BLEND_ADVANCED,
+-                     cb.attachments[a].dst_premultiplied);
+-         COPY_MEMBER(CB_BLEND_ADVANCED,
+-                     cb.attachments[a].src_premultiplied);
+-         COPY_MEMBER(CB_BLEND_ADVANCED,
+-                     cb.attachments[a].blend_overlap);
++
++   if (src_set[0] & 0xFFFF0000u) {
++      COPY_IF_SET(DR_ENABLE, dr.enable);
++      COPY_IF_SET(RS_RASTERIZER_DISCARD_ENABLE, rs.rasterizer_discard_enable);
++      COPY_IF_SET(RS_DEPTH_CLAMP_ENABLE, rs.depth_clamp_enable);
++      COPY_IF_SET(RS_DEPTH_CLIP_ENABLE, rs.depth_clip_enable);
++      COPY_IF_SET(RS_POLYGON_MODE, rs.polygon_mode);
++      COPY_IF_SET(RS_CULL_MODE, rs.cull_mode);
++      COPY_IF_SET(RS_FRONT_FACE, rs.front_face);
++      COPY_IF_SET(RS_CONSERVATIVE_MODE, rs.conservative_mode);
++      COPY_IF_SET(RS_EXTRA_PRIMITIVE_OVERESTIMATION_SIZE,
++                  rs.extra_primitive_overestimation_size);
++      COPY_IF_SET(RS_RASTERIZATION_ORDER_AMD, rs.rasterization_order_amd);
++      COPY_IF_SET(RS_PROVOKING_VERTEX, rs.provoking_vertex);
++      COPY_IF_SET(RS_RASTERIZATION_STREAM, rs.rasterization_stream);
++      COPY_IF_SET(RS_DEPTH_BIAS_ENABLE, rs.depth_bias.enable);
++      if (IS_SET_IN_SRC(RS_DEPTH_BIAS_FACTORS)) {
++         COPY_MEMBER(RS_DEPTH_BIAS_FACTORS, rs.depth_bias.constant_factor);
++         COPY_MEMBER(RS_DEPTH_BIAS_FACTORS, rs.depth_bias.clamp);
++         COPY_MEMBER(RS_DEPTH_BIAS_FACTORS, rs.depth_bias.slope_factor);
++         COPY_MEMBER(RS_DEPTH_BIAS_FACTORS, rs.depth_bias.representation);
++         COPY_MEMBER(RS_DEPTH_BIAS_FACTORS, rs.depth_bias.exact);
+       }
++      COPY_IF_SET(RS_LINE_WIDTH, rs.line.width);
++      COPY_IF_SET(RS_LINE_MODE, rs.line.mode);
+    }
+ 
+-   COPY_IF_SET(RP_ATTACHMENTS, rp.attachments);
++   if (src_set[1] & 0x0000FFFFu) {
++      COPY_IF_SET(RS_LINE_STIPPLE_ENABLE, rs.line.stipple.enable);
++      if (IS_SET_IN_SRC(RS_LINE_STIPPLE)) {
++         COPY_MEMBER(RS_LINE_STIPPLE, rs.line.stipple.factor);
++         COPY_MEMBER(RS_LINE_STIPPLE, rs.line.stipple.pattern);
++      }
+ 
+-   if (IS_SET_IN_SRC(INPUT_ATTACHMENT_MAP)) {
+-      COPY_MEMBER(INPUT_ATTACHMENT_MAP, ial.color_attachment_count);
+-      COPY_ARRAY(INPUT_ATTACHMENT_MAP, ial.color_map,
+-                 MESA_VK_MAX_COLOR_ATTACHMENTS);
+-      COPY_MEMBER(INPUT_ATTACHMENT_MAP, ial.depth_att);
+-      COPY_MEMBER(INPUT_ATTACHMENT_MAP, ial.stencil_att);
+-   }
++      if (IS_SET_IN_SRC(FSR)) {
++         COPY_MEMBER(FSR, fsr.fragment_size.width);
++         COPY_MEMBER(FSR, fsr.fragment_size.height);
++         COPY_MEMBER(FSR, fsr.combiner_ops[0]);
++         COPY_MEMBER(FSR, fsr.combiner_ops[1]);
++      }
+ 
+-   if (IS_SET_IN_SRC(COLOR_ATTACHMENT_MAP)) {
+-      COPY_ARRAY(COLOR_ATTACHMENT_MAP, cal.color_map,
+-                 MESA_VK_MAX_COLOR_ATTACHMENTS);
++      COPY_IF_SET(MS_RASTERIZATION_SAMPLES, ms.rasterization_samples);
++      COPY_IF_SET(MS_SAMPLE_MASK, ms.sample_mask);
++      COPY_IF_SET(MS_ALPHA_TO_COVERAGE_ENABLE, ms.alpha_to_coverage_enable);
++      COPY_IF_SET(MS_ALPHA_TO_ONE_ENABLE, ms.alpha_to_one_enable);
++      COPY_IF_SET(MS_SAMPLE_LOCATIONS_ENABLE, ms.sample_locations_enable);
++
++      if (IS_SET_IN_SRC(MS_SAMPLE_LOCATIONS)) {
++         assert(dst->ms.sample_locations != NULL);
++         COPY_MEMBER(MS_SAMPLE_LOCATIONS, ms.sample_locations->per_pixel);
++         COPY_MEMBER(MS_SAMPLE_LOCATIONS, ms.sample_locations->grid_size.width);
++         COPY_MEMBER(MS_SAMPLE_LOCATIONS, ms.sample_locations->grid_size.height);
++         const uint32_t sl_count = src->ms.sample_locations->per_pixel *
++                                   src->ms.sample_locations->grid_size.width *
++                                   src->ms.sample_locations->grid_size.height;
++         COPY_ARRAY(MS_SAMPLE_LOCATIONS, ms.sample_locations->locations, sl_count);
++      }
++
++      COPY_IF_SET(DS_DEPTH_TEST_ENABLE, ds.depth.test_enable);
++      COPY_IF_SET(DS_DEPTH_WRITE_ENABLE, ds.depth.write_enable);
++      COPY_IF_SET(DS_DEPTH_COMPARE_OP, ds.depth.compare_op);
++      COPY_IF_SET(DS_DEPTH_BOUNDS_TEST_ENABLE, ds.depth.bounds_test.enable);
++      if (IS_SET_IN_SRC(DS_DEPTH_BOUNDS_TEST_BOUNDS)) {
++         COPY_MEMBER(DS_DEPTH_BOUNDS_TEST_BOUNDS, ds.depth.bounds_test.min);
++         COPY_MEMBER(DS_DEPTH_BOUNDS_TEST_BOUNDS, ds.depth.bounds_test.max);
++      }
++
++      COPY_IF_SET(DS_STENCIL_TEST_ENABLE, ds.stencil.test_enable);
++      if (IS_SET_IN_SRC(DS_STENCIL_OP)) {
++         COPY_MEMBER(DS_STENCIL_OP, ds.stencil.front.op.fail);
++         COPY_MEMBER(DS_STENCIL_OP, ds.stencil.front.op.pass);
++         COPY_MEMBER(DS_STENCIL_OP, ds.stencil.front.op.depth_fail);
++         COPY_MEMBER(DS_STENCIL_OP, ds.stencil.front.op.compare);
++         COPY_MEMBER(DS_STENCIL_OP, ds.stencil.back.op.fail);
++         COPY_MEMBER(DS_STENCIL_OP, ds.stencil.back.op.pass);
++         COPY_MEMBER(DS_STENCIL_OP, ds.stencil.back.op.depth_fail);
++         COPY_MEMBER(DS_STENCIL_OP, ds.stencil.back.op.compare);
++      }
+    }
+ 
+-   COPY_IF_SET(ATTACHMENT_FEEDBACK_LOOP_ENABLE, feedback_loops);
++   if (src_set[1] & 0xFFFF0000u) {
++      if (IS_SET_IN_SRC(DS_STENCIL_COMPARE_MASK)) {
++         COPY_MEMBER(DS_STENCIL_COMPARE_MASK, ds.stencil.front.compare_mask);
++         COPY_MEMBER(DS_STENCIL_COMPARE_MASK, ds.stencil.back.compare_mask);
++      }
++      if (IS_SET_IN_SRC(DS_STENCIL_WRITE_MASK)) {
++         COPY_MEMBER(DS_STENCIL_WRITE_MASK, ds.stencil.front.write_mask);
++         COPY_MEMBER(DS_STENCIL_WRITE_MASK, ds.stencil.back.write_mask);
++      }
++      if (IS_SET_IN_SRC(DS_STENCIL_REFERENCE)) {
++         COPY_MEMBER(DS_STENCIL_REFERENCE, ds.stencil.front.reference);
++         COPY_MEMBER(DS_STENCIL_REFERENCE, ds.stencil.back.reference);
++      }
+ 
+-   /* rasterization_order_access is not dynamic state, so propagate it
+-    * unconditionally when copying (e.g., secondary command buffer execution).
+-    */
+-   dst->rasterization_order_access = src->rasterization_order_access;
++      COPY_IF_SET(CB_LOGIC_OP_ENABLE, cb.logic_op_enable);
++      COPY_IF_SET(CB_LOGIC_OP, cb.logic_op);
++      COPY_IF_SET(CB_ATTACHMENT_COUNT, cb.attachment_count);
++      COPY_IF_SET(CB_COLOR_WRITE_ENABLES, cb.color_write_enables);
++      if (IS_SET_IN_SRC(CB_BLEND_ENABLES)) {
++         for (uint32_t a = 0; a < src->cb.attachment_count; a++)
++            COPY_MEMBER(CB_BLEND_ENABLES, cb.attachments[a].blend_enable);
++      }
++      if (IS_SET_IN_SRC(CB_BLEND_EQUATIONS)) {
++         for (uint32_t a = 0; a < src->cb.attachment_count; a++) {
++            COPY_MEMBER(CB_BLEND_EQUATIONS,
++                        cb.attachments[a].src_color_blend_factor);
++            COPY_MEMBER(CB_BLEND_EQUATIONS,
++                        cb.attachments[a].dst_color_blend_factor);
++            COPY_MEMBER(CB_BLEND_EQUATIONS,
++                        cb.attachments[a].src_alpha_blend_factor);
++            COPY_MEMBER(CB_BLEND_EQUATIONS,
++                        cb.attachments[a].dst_alpha_blend_factor);
++            COPY_MEMBER(CB_BLEND_EQUATIONS, cb.attachments[a].color_blend_op);
++            COPY_MEMBER(CB_BLEND_EQUATIONS, cb.attachments[a].alpha_blend_op);
++         }
++      }
++      if (IS_SET_IN_SRC(CB_WRITE_MASKS)) {
++         for (uint32_t a = 0; a < src->cb.attachment_count; a++)
++            COPY_MEMBER(CB_WRITE_MASKS, cb.attachments[a].write_mask);
++      }
++      if (IS_SET_IN_SRC(CB_BLEND_CONSTANTS))
++         COPY_ARRAY(CB_BLEND_CONSTANTS, cb.blend_constants, 4);
++
++      COPY_IF_SET(RP_ATTACHMENTS, rp.attachments);
++
++      if (IS_SET_IN_SRC(INPUT_ATTACHMENT_MAP)) {
++         COPY_MEMBER(INPUT_ATTACHMENT_MAP, ial.color_attachment_count);
++         COPY_ARRAY(INPUT_ATTACHMENT_MAP, ial.color_map,
++                    MESA_VK_MAX_COLOR_ATTACHMENTS);
++         COPY_MEMBER(INPUT_ATTACHMENT_MAP, ial.depth_att);
++         COPY_MEMBER(INPUT_ATTACHMENT_MAP, ial.stencil_att);
++      }
++
++      if (IS_SET_IN_SRC(COLOR_ATTACHMENT_MAP)) {
++         COPY_ARRAY(COLOR_ATTACHMENT_MAP, cal.color_map,
++                    MESA_VK_MAX_COLOR_ATTACHMENTS);
++      }
++
++      COPY_IF_SET(ATTACHMENT_FEEDBACK_LOOP_ENABLE, feedback_loops);
++   }
++
++   if (unlikely(src_set[2])) {
++      if (IS_SET_IN_SRC(CB_BLEND_ADVANCED)) {
++         for (uint32_t a = 0; a < src->cb.attachment_count; a++) {
++            COPY_MEMBER(CB_BLEND_ADVANCED,
++                        cb.attachments[a].dst_premultiplied);
++            COPY_MEMBER(CB_BLEND_ADVANCED,
++                        cb.attachments[a].src_premultiplied);
++            COPY_MEMBER(CB_BLEND_ADVANCED,
++                        cb.attachments[a].blend_overlap);
++         }
++      }
++   }
+ 
+ #undef IS_SET_IN_SRC
+ #undef MARK_DIRTY
+@@ -2426,10 +2472,10 @@ vk_dynamic_graphics_state_copy(struct vk_dynamic_graphics_state *dst,
+        * it dirty.  It's possible that the default values just happen to equal
+        * the value from src.
+        */
+-      dst->dirty[w] |= src->set[w] & ~dst->set[w];
++      dst->dirty[w] |= src_set[w] & ~dst->set[w];
+ 
+       /* Everything that was in the source is now in the destination */
+-      dst->set[w] |= src->set[w];
++      dst->set[w] |= src_set[w];
+    }
+ }
+ 
