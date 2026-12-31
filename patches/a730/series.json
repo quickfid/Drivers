@@ -864,5 +864,15 @@
     "ru": "Чистый BANDWIDTH автотюнер без регресса vkQueueSubmit: прореживание reap_old_rp_histories 1-из-1024 (~1.2 с) с изолированным alignas(64) cached_now_ns (-99.9% clock_gettime и 0 false sharing с rp_mutex), адаптивный 1-из-64 backoff замеров BANDWIDTH (-87.5% GPU-столлов ZPASS_DONE), плотная 16-слотовая inline_hashes таблица + переиспользование batch и 4 фикса багов Mesa (A730 preemption underflow, div-by-zero, map==NULL, zero-syscall last_use_ts — автор Turnip A730)",
     "added_after": "1.1.15",
     "kind": "perf"
+  },
+  {
+    "file": "a730/0066-ir3-scan-loop-exit.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3/legalize: keep the reconvergence (jp) block after a backwards getone/getlast subgroup scan loop in opt_jump() so exiting lanes wake properly (davdxpx / peanuts-turnip)",
+    "ru": "Фикс выхода потоков из цикла subgroup scan (subgroupExclusiveAdd и др.) в конце ветки if в ir3_legalize/opt_jump(): сохраняет точку реконвергенции (jp), чтобы вышедшие потоки не засыпали навсегда (автор davdxpx / peanuts-turnip)",
+    "added_after": "1.1.16",
+    "kind": "render"
   }
 ]
