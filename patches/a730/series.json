@@ -904,5 +904,15 @@
     "ru": "Защита всех исполняемых командных буферов (IB1 и IB2) от пересечения 4 ГБ границы адреса GPU при preemption на KGSL (TU_BO_ALLOC_FORCE_32BIT) + фикс утечек BO при ошибках sparse-маппинга (Mesa MR !47741, автор Danylo Piliaiev / Igalia)",
     "added_after": "1.1.16",
     "kind": "stable"
+  },
+  {
+    "file": "a730/0070-tu-cs-cached-bo-fast-align-cold-split.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu/cs: cache cur_bo/cur_bo_map in first cache line of struct tu_cs, replace UDIV alignment with power-of-two fast-paths in tu_cs_alloc/tu_cs_begin_sub_stream_aligned, and cold-split tu_cs_reserve_space (Turnip A730)",
+    "ru": "Ускорение командного потока tu_cs: кэш cur_bo/cur_bo_map в первой L1D-линии, замена аппаратного деления UDIV на битовые маски степеней двойки в tu_cs_alloc и tu_cs_begin_sub_stream_aligned (+ фикс underflow для non-POT) и вынос аллокации BO в cold/noinline путь tu_cs_reserve_space (автор Turnip A730)",
+    "added_after": "1.1.16",
+    "kind": "perf"
   }
 ]
