@@ -55,6 +55,17 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 | **Полный цикл кадра (`p90`)** | `16.30–16.95 мс` | **`15.80 мс` (−0.50…1.15 мс)** |
 | **Среднее потребление / пик SoC** | — | **`3.28 Вт` / `64 °C`** *(0% троттлинга)* |
 
+**Luigi's Mansion 3** *(30 к/с, 11 мин — строго по `115` активных окон геймплея)*
+
+| Показатель | `v1.0.72` *(12.6 мин)* | **`v1.1.16` *(10.9 мин — финал)*** |
+| :--- | :---: | :---: |
+| **Средний FPS / `1% Low`** | `29.82` / `21.86` к/с | **`29.86` / `22.22` к/с** |
+| **Статтеры (на 10 мин игры)** | `21.5 / 10м` *(27 всего)* | **`11.9 / 10м` (−45%, почти в 2× меньше!)** |
+| **GPU-просадки (`GPU ≥ 30 мс`) / `floor100`** | `19` *(пики `35.8 мс`)* / `1.7%` | **`0` (НОЛЬ!) / `0.0%`** |
+| **Полный цикл `r2g` (`p50 / p90`)** | `21.60 / 24.60 мс` | **`21.40 / 24.00 мс` (−0.60 мс p90)** |
+| **CPU-энкодер / `passes` / `push desc`** | `1.76 мс` / `2.01` / `0.479 мкс` | **`1.58 мс` (−10%) / `1.82` / `0.395 мкс` (−17.5%)** |
+| **Среднее потребление / пик SoC** | `3.29 Вт` / `70 °C` | **`3.39 Вт` / `70 °C`** *(`0.61 Вт·ч`, на +5% draws + `learning shaders`)* |
+
 ### Что нового в `v1.1.16` («Zero-Syscall Submit, 1-in-64 Autotune Backoff, KGSL Fast-Path & 0-Mismatch 3-Game PGO»)
 
 - **Автотюнер GMEM/SYSMEM нового поколения (`0065`, `tu_autotune.h/cc` — Turnip A730):** `reap_old_rp_histories()` вызывает `clock_gettime()` и обновляет изолированный `alignas(64) cached_now_ns` только раз в **1024 сабмита (~1.2 с)** (**−99.9% системных вызовов** в `vkQueueSubmit`, 0 false sharing с `rp_mutex`); добавлен **адаптивный 1-из-64 backoff** в `BANDWIDTH::should_sample()` после 64 стабильных кадров (с мгновенным пробуждением при скачке draw-вызовов `>2×`, **−87.5% GPU-столлов `ZPASS_DONE`**); плотная L1D-таблица проходов (`inline_hashes[16]` = 2 кэш-линии + ленивый `overflow_rps`), переиспользование несабмиченных `rp_entry_batch` и 4 фикса реальных багов Mesa (A730 preemption underflow `samples_end < samples_start`, div-by-zero в `adaptive_average::get()`, `map == nullptr`, zero-syscall `last_use_ts`).
@@ -136,6 +147,17 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 | **GPU busy (`p50 / p90`)** | `8.05–9.40 / 10.15–10.40 ms` | **`7.80 / 9.50 ms`** |
 | **Full frame pipeline (`p90`)** | `16.30–16.95 ms` | **`15.80 ms` (−0.50–1.15 ms)** |
 | **Average power / peak SoC** | — | **`3.28 W` / `64 °C`** *(0% throttling)* |
+
+**Luigi's Mansion 3** *(30 fps, 11 min — strictly matched `115` active gameplay windows)*
+
+| Metric | `v1.0.72` *(12.6m)* | **`v1.1.16` *(10.9m — Final)*** |
+| :--- | :---: | :---: |
+| **Average FPS / `1% Low`** | `29.82` / `21.86` fps | **`29.86` / `22.22` fps** |
+| **Stutter rate (per 10 min)** | `21.5 / 10m` *(27 total)* | **`11.9 / 10m` (−45%, nearly 2× smoother!)** |
+| **GPU dips (`GPU ≥ 30 ms`) / `floor100`** | `19` *(peaks `35.8 ms`)* / `1.7%` | **`0` (ZERO!) / `0.0%`** |
+| **End-to-end `r2g` (`p50 / p90`)** | `21.60 / 24.60 ms` | **`21.40 / 24.00 ms` (−0.60 ms p90)** |
+| **CPU encoder / `passes` / `push desc`** | `1.76 ms` / `2.01` / `0.479 us` | **`1.58 ms` (−10%) / `1.82` / `0.395 us` (−17.5%)** |
+| **Average power / peak SoC** | `3.29 W` / `70 °C` | **`3.39 W` / `70 °C`** *(`0.61 Wh`, +5% draws + `learning shaders`)* |
 
 ### What's New in `v1.1.16` ("Zero-Syscall Submit, 1-in-64 Autotune Backoff, KGSL Fast-Path & 0-Mismatch 3-Game PGO")
 
