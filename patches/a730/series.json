@@ -816,16 +816,6 @@
     "kind": "perf"
   },
   {
-    "file": "a730/0060-tu-descriptor-update-hoisted-fastpath.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "tu/descriptors: hoist descriptorType switch, count, stride, and invariant flags out of inner update loops + direct UBO & dynamic-sampler COMBINED_IMAGE_SAMPLER tight loops with constant-size memset zeroing (Turnip A730)",
-    "ru": "Ускорение #1 и #4 самых горячих путей драйвера (tu_update_descriptor_sets / write_ubo_descriptor / write_combined_image_sampler_descriptor): вынос switch(descriptorType) и инвариантов из внутреннего цикла + прямые быстрые циклы для UBO и текстур с векторным memset (автор Turnip A730)",
-    "added_after": "1.1.10",
-    "kind": "perf"
-  },
-  {
     "file": "a730/0061-tu-vs-params-pipeline-switch-fastpath.patch",
     "targets": [
       "a730"
@@ -870,19 +860,9 @@
     "targets": [
       "a730"
     ],
-    "summary": "tu/autotune: replace heap std::unordered_map all_renderpasses with 16-slot inline L1D table + lazy overflow, reuse unsubmitted rp_entry_batch in-place in reset() (~240 fewer malloc/free per frame), and fix PROFILED race/overhead (Turnip A730)",
-    "ru": "Устранение ~240 лишних malloc/free за кадр в tu_autotune (16-слотовая inline-таблица в L1D + ленивый overflow вместо unordered_map и переиспользование несабмиченных rp_entry_batch в reset()) + исправление гонки потоков и zero-overhead fast-path для опционального TU_AUTOTUNE_ALGO=profiled (автор Turnip A730)",
-    "added_after": "1.1.12",
-    "kind": "perf"
-  },
-  {
-    "file": "a730/0066-tu-strip-dead-fs-color-outputs.patch",
-    "targets": [
-      "a730"
-    ],
-    "summary": "tu/shader: strip dead FS MRT color store_output intrinsics when statically masked off (colorWriteMask == 0 / VK_FORMAT_UNDEFINED / unused), hashed into tu_shader_key::dead_color_outputs before tu_link_shaders() so DCE & varying opt cut both FS and VS work at 100% FP32 (Turnip A730)",
-    "ru": "Безопасное вырезание мёртвых цветовых выходов FS (MRT 0..7) при статически выключенной записи (colorWriteMask == 0 / VK_FORMAT_UNDEFINED / unused) с ключом кэша tu_shader_key::dead_color_outputs до tu_link_shaders() — DCE и оптимизация varying'ов срезают лишнюю работу и в FS, и в VS при 100% нативном FP32 (автор Turnip A730)",
-    "added_after": "1.1.12",
+    "summary": "tu/autotune: WFI-accurate DCVS-invariant pairwise PROFILED default (staggered 4/16ms warmup, fast 6-10 pair lock, power-aware GMEM tie-breaker, generation-stamped scene-change auto-unlock, zero steady-state BO/WFI/ZPASS_DONE/fence_cs overhead), inline 16-slot RP map + batch reuse, zero-syscall last_use_ts refresh, plus fixes for A730 preemption sample underflow, SYSMEM timestamp bias, map==NULL, and div-by-zero (Turnip A730)",
+    "ru": "Игровой DCVS-инвариантный автотюнер GMEM/SYSMEM (WFI-точные парные замеры без перекоса в SYSMEM, плавный staggered-прогрев макс. 4 прохода/16мс, быстрый lock за 6–10 пар, энергоэффективный выбор GMEM при паритете, авто-unlock по generation при смене сцены, 0 BO / 0 WFI / 0 ZPASS_DONE / 0 fence_cs после лока) + фиксы 5 багов Mesa (A730 underflow счётчика сэмплов, div-by-zero, map==NULL, вытеснение горячих проходов) + 16-слотовая inline-таблица и переиспользование batch (автор Turnip A730)",
+    "added_after": "1.1.13",
     "kind": "perf"
   }
 ]

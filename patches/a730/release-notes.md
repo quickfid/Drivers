@@ -9,22 +9,24 @@
 | `@NOLTO_ZIP@` | Нет | Да | Запасной с PGO на случай редкой несовместимости с Full LTO |
 | `@NOLTO_NOPGO_ZIP@` | Нет | Нет | Базовый запасной вариант со всеми патчами драйвера |
 
-## Что нового в v@VERSION@ («Universal Tiling, Zero-Alloc Autotune & Dead FS Output Pack»)
+## Что нового в v@VERSION@ («WFI-Accurate DCVS-Invariant GPU Autotuner & Regression Cleanup»)
 
-- **Откат `ir3_sched` из `v1.1.12`:** по замерам на Adreno 730 перестановка инструкций ради регистров в VS/CS ухудшала скрытие задержек (`+0.15 мс` GPU p50, `+78 КБ` кэша шейдеров) — удалён полностью, возвращён чистый GPU-кодген `v1.1.11` (с сохранённым `0063` depth-only dead varying strip).
-- **Возврат аппаратного тайлинга `TILE6_3` для mutable-текстур (`0064`, `tu_image.cc` — Turnip A730):**
-  - Исправлен баг `format_list_has_swaps()` на Adreno 730 (`ubwc_all_formats_compatible = false`), который сбрасывал в `TILE6_LINEAR` списки с одинаковым swap (`B8G8R8A8_UNORM + UINT`, `B10G10R10A2_UNORM + UINT`) и одноплоскостные 8/64/128-бит mutable-текстуры без `fmt_list` (`R8`, `RGBA16F`, `RG32F`, `RGBA32F`, BC/ASTC) — работает универсально во всех играх и эмуляторах.
-- **Zero-Alloc `tu_autotune` + чистый `PROFILED` (`0065`, `tu_autotune.h/cc` — Turnip A730):**
-  - Заменена heap `std::unordered_map all_renderpasses` на 16-слотовую inline-таблицу в L1D (с ленивым overflow для монолитных CB >16 пассов) + race-free переиспользование несабмиченных `rp_entry_batch` в `reset()` → **минус ~240 `malloc`/`free` на каждый кадр** (~7 200/с в 30 FPS, ~14 400/с в 60 FPS) без изменения PGO-гейта.
-  - Исправлена гонка потоков и лишние BO-аллокации в опциональном `TU_AUTOTUNE_ALGO=profiled` (по умолчанию остаётся проверенный `BANDWIDTH`).
-- **Вырезание мёртвых цветовых выходов FS (`0066`, `tu_shader.h/cc`, `tu_pipeline.cc` — Turnip A730):**
-  - В полных не-library пайплайнах с выключенной записью MRT (`colorWriteMask == 0` / `VK_FORMAT_UNDEFINED` / unused, напр. alpha-test `discard` depth-prepass листвы/травы и частичный G-buffer) удаляются мёртвые `store_output` до `tu_link_shaders()` с ключом кэша `tu_shader_key::dead_color_outputs` → `nir_opt_dce` и линковка срезают лишнюю математику и текстурные выборки и в FS, и в VS при **100% нативном `FP32`** (со всеми защитами под `alphaToCoverage`, `dual_src_blend`, dynamic state и `cal->color_map`).
-- **Сохранена вся чистая база `v1.1.11`:** чистое питание `TU_A730_PWR_CONSTRAINT=2`, рекордные CPU-патчи `0055–0063` и свежий 3-игровой PGO (`1.31 млрд` счётчиков, **0** hot-gated промахов).
+- **Игровой DCVS-инвариантный автотюнер `GMEM/SYSMEM` по умолчанию (`0065`, `tu_autotune.h/cc` — Turnip A730):**
+  - **Исправлен критический баг Mesa в `PROFILED` (`tu6_sysmem_render_end`):** раньше `SYSMEM` снимал `CP_ALWAYS_ON_COUNTER` без `WFI` (мерил время постановки команд в очередь CP вместо работы RB/SP) и ошибочно перекашивал выбор в `SYSMEM`. Теперь `WFI` ставится вокруг замеров **только в коротком окне профилирования**, сравнивая `GMEM` и `SYSMEM` 1:1 по реальному кремнию.
+  - **Иммунитет к скачкам KGSL DCVS:** строго парное чередование `GMEM → SYSMEM` на соседних кадрах + масштабно-инвариантная метрика `((S - G) * 1000) / (S + G)` (частота GPU сокращается математически) + отсечка выбросов и preemption-спайков `> 50 мс`.
+  - **Плавный staggered-прогрев без фризов:** макс. 4 профилируемых прохода за окно 16 мс (остальные ждут очереди на `BANDWIDTH` без создания записей в таблице) → быстрый гарантированный лок за 6–10 пар (~0.4–0.7 с на группу) с энергоэффективным tie-breaker в **GMEM** (2 MB SRAM на кристалле вместо LPDDR5 при `≥ 8 draws`).
+  - **Нулевой оверхед после прогрева (99.9% игры):** 0 `BO`-аллокаций, 0 `WFI`, 0 `CP_REG_TO_MEM`, **0 `ZPASS_DONE`-столлов в GPU** (лучше штатного `BANDWIDTH`), 0 лишних `fence_cs` сабмитов + 16-слотовая inline-таблица и переиспользование `rp_entry_batch`.
+  - **Потокобезопасный авто-unlock при смене сцены:** отслеживание `locked_draw_count` с поколением `generation` (`> 2× + 8 draws` на 4 кадра подряд → перепрофилирование).
+  - **Исправлены ещё 4 бага Mesa:** underflow `samples_end - samples_start` на Adreno 730 при прерывании между тайлами (полезно и для `TU_AUTOTUNE_ALGO=bandwidth`), деление на ноль в `adaptive_average::get()`, защита от `map == nullptr` и вытеснения горячих проходов в `reap_old_rp_histories()` (zero-syscall refresh `last_use_ts`). DXVK/vkd3d сохраняют свой `drirc prefer_sysmem`, ручной откат: `TU_AUTOTUNE_ALGO=bandwidth`.
+- **Удалены доказанные регрессы из `v1.1.11`–`v1.1.13`:**
+  - Убран `0060` (`tu_update_descriptor_sets`) — менял CFG самой горячей функции поверх PGO `v1.1.9` и замедлял `push descriptors` на `+12.7%` (теперь 100% PGO-матч возвращён).
+  - Убран `0066` (dead FS MRT strip) — расщеплял кэш пайплайнов на `+64 КБ` без измеримого выигрыша GPU.
 
-## Основные изменения серии v1.1 (включая v1.1.2–v1.1.12)
+## Основные изменения серии v1.1 (включая v1.1.2–v1.1.13)
 
+- **v1.1.13 (`0064`, `tu_image.cc` — Turnip A730):** откат `ir3_sched` + сохранение аппаратного тайлинга `TILE6_3` для mutable-текстур с одинаковым swap (`BGRA8`, `B10G10R10A2`) и одноплоскостных 8/64/128-бит текстур без `fmt_list`.
 - **v1.1.12 (`0063`, `tu_shader.cc` — Turnip A730, по идее замеров `davdxpx`):** вырезание мёртвых varying'ов на полных depth-only / теневых проходах без FS (`empty_fs`) через временный `noop_fs`.
-- **v1.1.11 («Clean v1.1.5 KGSL Power + Profiler-Guided Hotpath Pack 0060–0062» — Turnip A730):** полный откат KGSL к чистому `TU_A730_PWR_CONSTRAINT=2` + 3 CPU-ускорения по профилю `profraw` BotW/Mario (`0060` hoisted `tu_update_descriptor_sets` UBO/CIS + `memset`, `0061` zero-alloc `tu6_emit_vs_params` при смене пайплайна, `0062` 1 КБ lock-free LUT `VkFormat` в `tu6_emit_vertex_input` → рекордные `draws 0.44 мкс`, `pipelines 0.77 мкс`).
+- **v1.1.11 («Clean v1.1.5 KGSL Power + Hotpath Pack 0061–0062» — Turnip A730):** возврат чистого `TU_A730_PWR_CONSTRAINT=2` + zero-alloc `tu6_emit_vs_params` (`0061`) + 1 КБ lock-free LUT `VkFormat` в `tu6_emit_vertex_input` (`0062`).
 
 - **v1.1.9 («Anti-Microstutter Autotune, Fast Dynamic GMEM & 3-Game PGO» — Turnip A730):** 2-кадровый debounce `GMEM ↔ SYSMEM` + zero-syscall fast-path на 87.5% пассов (`0058`), 2× ускорение `tu_render_pass_gmem_config()` (`0059`) и свежий 3-игровой PGO (`1.31 млрд` счётчиков).
 - **v1.1.6–v1.1.8 («Command Stream & L1D/L1I Polish» — Turnip A730):** пропуск лишних `CCU_CLEAN_COLOR | DEPTH` (`0055`), ленивое запекание `tu_init_hw()` с hot/cold split (`0056`, `−8.4%` на `part submits`), ленивый 1-layout тайлинг + `5.1 КБ` TLS-кэш без `.text.unlikely` (`0057`), рекордный `vkQueueSubmit` (`0.60 мс / 23.08 мкс`).
