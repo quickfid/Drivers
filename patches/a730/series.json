@@ -934,5 +934,45 @@
     "ru": "Прямой вход tu_CmdPushDescriptorSetKHR (в обход двух обёрток vk_common_CmdPushDescriptorSetKHR -> tu_CmdPushDescriptorSet2KHR) + вынос switch/stride/override_set/!samplers из циклов tu_update_descriptor_sets, прямой write_ubo_descriptor без промежуточной структуры и NEON memset вместо скалярного обнуления для UBO/CombinedImageSampler (автор Turnip A730)",
     "added_after": "1.1.16",
     "kind": "perf"
+  },
+  {
+    "file": "a730/0073-tu-pipeline-fs-never-runs-empty-vpc.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu/pipeline: emit empty_fs VPC state when a bound FS provably never runs (color writes disabled, no DS/side effects, OQ-safe), complementing 0063 depth-only varying stripping while keeping VS intact for depth-equal invariance (davdxpx / peanuts-turnip pn13)",
+    "ru": "Пропуск передачи varying'ов в VPC (empty_fs) для пайплайнов с привязанным FS, который статически никогда не выполняется (отключён вывод цвета, нет DS/побочных эффектов) — дополняет 0063 на тенях и depth-prepass без нарушения инвариантности глубины (автор davdxpx / peanuts-turnip pn13)",
+    "added_after": "1.1.17",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0074-ir3-sched-fewer-registers-vs-cs.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "ir3/sched: track running register liveness per block and prioritize register-pressure reduction above 32 scalar regs in non-fragment shaders (VS/CS/GS/TES/TCS), improving Wave128 occupancy while strictly excluding FS (davdxpx / peanuts-turnip)",
+    "ru": "Снижение регистрового давления в планировщике ir3 для не-фрагментных шейдеров (VS/CS/GS/TES/TCS при >32 скалярных регистрах): меньше спиллов и выше Wave128 occupancy, фрагментные шейдеры строго исключены (автор davdxpx / peanuts-turnip)",
+    "added_after": "1.1.17",
+    "kind": "perf"
+  },
+  {
+    "file": "a730/0075-tu-feedback-loop-every-pass.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu: honor persistent dynamic attachment feedback-loop mask in every render pass even when not re-dirtied, preventing stale GMEM corruption across passes (chendo24 / Turnip Duo, ported via davdxpx / peanuts-turnip)",
+    "ru": "Фикс сохранения динамической маски attachment feedback-loop на каждом следующем рендер-проходе (без сброса в GMEM и артефактов чтения устаревшей текстуры в NVN/Peanuts — автор chendo24 / Turnip Duo, порт через davdxpx)",
+    "added_after": "1.1.17",
+    "kind": "render"
+  },
+  {
+    "file": "a730/0076-tu-ubwc-until-foreign-view-a730.patch",
+    "targets": [
+      "a730"
+    ],
+    "summary": "tu: compress mutable images with UBWC until a foreign view or storage image is actually used, enabled for Adreno 730 (a7xx_gen1, UBWC 4.0) + Adreno 740 and integrated with 0072 fast descriptor loops; FD_DEV_FEATURES=ubwc_demotable=0 disables (davdxpx / peanuts-turnip, A730 + 0072 integration by Turnip A730)",
+    "ru": "Аппаратное сжатие UBWC для mutable-текстур до первого реального чужого view или storage-обращения, включено для Adreno 730 (a7xx_gen1, UBWC 4.0) и полностью интегрировано с быстрыми циклами дескрипторов 0072; отключается через FD_DEV_FEATURES=ubwc_demotable=0 (автор davdxpx / peanuts-turnip, адаптация A730 + 0072 — Turnip A730)",
+    "added_after": "1.1.17",
+    "kind": "perf"
   }
 ]

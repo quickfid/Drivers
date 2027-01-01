@@ -1,0 +1,1663 @@
+From: davdxpx <davdxpx@users.noreply.github.com>
+Subject: [PATCH] tu: compress mutable images with UBWC until a foreign view is used (A730/A740 + 0072 fast-writer integration)
+
+Emulators and compatibility layers frequently list multiple formats of the same
+texel size in pViewFormats, which disables UBWC on Adreno GPUs without
+ubwc_all_formats_compatible (including Adreno 730 / a7xx_gen1 and Adreno 740).
+Start eligible images with UBWC enabled and demote them in place (decompress +
+fill flag buffer with 0x1f uncompressed sentinel) only when a descriptor or
+render pass actually uses an incompatible foreign view or storage image.
+
+Adapted for Turnip A730:
+- Enables ubwc_demotable = True on a7xx_gen1 (Adreno 730/730v3, UBWC 4.0) in
+  addition to Adreno 740. FD_DEV_FEATURES=ubwc_demotable=0 disables at runtime.
+- Wires tu_resolve_ubwc_iview() into write_image_descriptor() AND all three
+  inlined fast descriptor loops added by 0072-tu-direct-push-descriptor-and-fast-writer
+  (COMBINED_IMAGE_SAMPLER, SAMPLED_IMAGE/INPUT_ATTACHMENT, STORAGE_IMAGE) so no
+  foreign or storage descriptor can bypass UBWC demotion.
+
+From davdxpx/peanuts-turnip (30-perf-cpu-mem/0024-ubwc-until-foreign-view.patch, GPL-3.0-only).
+---
+diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
+index 726688e..9bbfa60 100644
+--- a/src/freedreno/common/freedreno_dev_info.h
++++ b/src/freedreno/common/freedreno_dev_info.h
+@@ -477,6 +477,12 @@ struct fd_dev_info {
+        */
+       bool ubwc_all_formats_compatible;
+ 
++      /* Before the flag above existed, an image that UBWC incompatible formats
++       * may view can still start out compressed: see tu_image_demote(). That
++       * needs the flag byte of an uncompressed block to be 0x1f.
++       */
++      bool ubwc_demotable;
++
+       bool has_compliant_dp4acc;
+ 
+       /* Whether the 16-bit half-selecting integer ALU ops are supported:
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index cee62f2..906d9b4 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -835,6 +835,9 @@ a7xx_base = GPUProps(
+ 
+ a7xx_gen1 = GPUProps(
+         supports_uav_ubwc = True,
++        # UBWC 4.0 (a730/a730v3): same 0x1f uncompressed flag-byte encoding as a740;
++        # FD_DEV_FEATURES=ubwc_demotable=0 disables at runtime.
++        ubwc_demotable = True,
+         # Measured on a725.
+         max_desc_prefetches_fs = 4,
+         max_desc_prefetches_non_fs = 8,
+@@ -1280,7 +1283,8 @@ add_gpus([
+         GPUId(chip_id=0xffff43050c01, name="Adreno X1-85"),
+     ], A6xxGPUInfo(
+         CHIP.A7XX,
+-        [a7xx_base, a7xx_gen2],
++        # ubwc_demotable: flag bytes looked at on a740.
++        [a7xx_base, a7xx_gen2, GPUProps(ubwc_demotable = True)],
+         gmem_size = 3 * 1024 * 1024,
+         num_ccu = 6,
+         tile_align_w = 96,
+diff --git a/src/freedreno/vulkan/tu_clear_blit.cc b/src/freedreno/vulkan/tu_clear_blit.cc
+index 0931067..0508cc6 100644
+--- a/src/freedreno/vulkan/tu_clear_blit.cc
++++ b/src/freedreno/vulkan/tu_clear_blit.cc
+@@ -2666,7 +2666,8 @@ tu_image_view_copy_blit(struct fdl6_view *iview,
+                         enum pipe_format format,
+                         const VkImageSubresourceLayers *subres,
+                         uint32_t layer,
+-                        bool z_scale)
++                        bool z_scale,
++                        bool ubwc = true)
+ {
+    VkImageAspectFlags aspect_mask = subres->aspectMask;
+ 
+@@ -2679,6 +2680,14 @@ tu_image_view_copy_blit(struct fdl6_view *iview,
+    const struct fdl_layout *layout =
+       &image->layout[tu6_plane_index(image->vk.format, aspect_mask)];
+ 
++   /* A demoted image, see tu_ubwc_write_image(). */
++   struct fdl_layout raw_layout;
++   if (image->ubwc_demotable && (!ubwc || image->ubwc_never_compressed)) {
++      raw_layout = *layout;
++      raw_layout.ubwc = false;
++      layout = &raw_layout;
++   }
++
+    const struct fdl_view_args args = {
+       .iova = image->iova,
+       .base_miplevel = subres->mipLevel,
+@@ -2700,9 +2709,10 @@ tu_image_view_copy(struct fdl6_view *iview,
+                    struct tu_image *image,
+                    enum pipe_format format,
+                    const VkImageSubresourceLayers *subres,
+-                   uint32_t layer)
++                   uint32_t layer,
++                   bool ubwc = true)
+ {
+-   tu_image_view_copy_blit<CHIP>(iview, image, format, subres, layer, false);
++   tu_image_view_copy_blit<CHIP>(iview, image, format, subres, layer, false, ubwc);
+ }
+ 
+ template<chip CHIP>
+@@ -2710,10 +2720,11 @@ static void
+ tu_image_view_blit(struct fdl6_view *iview,
+                    struct tu_image *image,
+                    const VkImageSubresourceLayers *subres,
+-                   uint32_t layer)
++                   uint32_t layer,
++                   bool ubwc = true)
+ {
+    enum pipe_format format = tu_aspects_to_plane(image->vk.format, subres->aspectMask);
+-   tu_image_view_copy_blit<CHIP>(iview, image, format, subres, layer, false);
++   tu_image_view_copy_blit<CHIP>(iview, image, format, subres, layer, false, ubwc);
+ }
+ 
+ template <chip CHIP>
+@@ -2802,8 +2813,9 @@ tu6_blit_image(struct tu_cmd_buffer *cmd,
+    trace_start_blit_image(&cmd->trace, cs, cmd, ops == &r3d_ops<CHIP>,
+                           src_image->vk.format, dst_image->vk.format, layers);
+ 
++   const bool dst_ubwc = tu_ubwc_write_image(cmd, dst_image);
+    ops->setup(cmd, cs, src_format, dst_format, info->dstSubresource.aspectMask,
+-              blit_param, false, dst_image->layout[0].ubwc,
++              blit_param, false, dst_ubwc,
+               static_cast<VkSampleCountFlagBits>(src_image->layout[0].nr_samples),
+               static_cast<VkSampleCountFlagBits>(dst_image->layout[0].nr_samples));
+ 
+@@ -2851,7 +2863,7 @@ tu6_blit_image(struct tu_cmd_buffer *cmd,
+    struct fdl6_view dst, src;
+    tu_image_view_blit<CHIP>(
+       &dst, dst_image, &info->dstSubresource,
+-      MIN2(info->dstOffsets[0].z, info->dstOffsets[1].z));
++      MIN2(info->dstOffsets[0].z, info->dstOffsets[1].z), dst_ubwc);
+ 
+    if (z_scale) {
+       tu_image_view_copy_blit<CHIP>(&src, src_image, src_format,
+@@ -2991,14 +3003,15 @@ tu_copy_buffer_to_image(struct tu_cmd_buffer *cmd,
+          img_extent = (VkExtent2D) { extent.height, extent.width };
+    }
+ 
++   const bool dst_ubwc = tu_ubwc_write_image(cmd, dst_image);
+    ops->setup(cmd, cs, src_format, dst_format,
+-              info->imageSubresource.aspectMask, blit_param, false, dst_image->layout[0].ubwc,
++              info->imageSubresource.aspectMask, blit_param, false, dst_ubwc,
+               static_cast<VkSampleCountFlagBits>(dst_image->layout[0].nr_samples),
+               static_cast<VkSampleCountFlagBits>(dst_image->layout[0].nr_samples));
+ 
+    struct fdl6_view dst;
+    tu_image_view_copy<CHIP>(&dst, dst_image, dst_format,
+-                            &info->imageSubresource, offset.z);
++                            &info->imageSubresource, offset.z, dst_ubwc);
+ 
+    for (uint32_t i = 0; i < layers; i++) {
+       ops->dst(cs, &dst, i, src_format);
+@@ -3477,6 +3490,7 @@ tu_copy_image_to_image(struct tu_cmd_buffer *cmd,
+    }
+ 
+    bool use_staging_blit = false;
++   const bool dst_ubwc = tu_ubwc_write_image(cmd, dst_image);
+ 
+    if (src_format == dst_format) {
+       /* Images that share a format can always be copied directly because it's
+@@ -3518,7 +3532,7 @@ tu_copy_image_to_image(struct tu_cmd_buffer *cmd,
+       use_staging_blit = true;
+    } else if (!src_image->layout[0].ubwc || src_image->layout[0].is_mutable) {
+       src_format = dst_format;
+-   } else if (!dst_image->layout[0].ubwc || src_image->layout[0].is_mutable) {
++   } else if (!dst_ubwc || src_image->layout[0].is_mutable) {
+       dst_format = src_format;
+    } else {
+       /* Both formats use UBWC and so neither can be reinterpreted.
+@@ -3531,7 +3545,7 @@ tu_copy_image_to_image(struct tu_cmd_buffer *cmd,
+    struct fdl6_view dst, src;
+ 
+    if (use_staging_blit) {
+-      tu_image_view_copy<CHIP>(&dst, dst_image, dst_format, &info->dstSubresource, dst_offset.z);
++      tu_image_view_copy<CHIP>(&dst, dst_image, dst_format, &info->dstSubresource, dst_offset.z, dst_ubwc);
+       tu_image_view_copy<CHIP>(&src, src_image, src_format, &info->srcSubresource, src_offset.z);
+ 
+       struct fdl_layout staging_layout = { 0 };
+@@ -3620,7 +3634,7 @@ tu_copy_image_to_image(struct tu_cmd_buffer *cmd,
+       fdl6_view_init<CHIP>(&staging, &staging_layout_ptr, &copy_from_args, false);
+ 
+       ops->setup(cmd, cs, dst_format, dst_format, info->dstSubresource.aspectMask,
+-                 blit_param, false, dst_image->layout[0].ubwc,
++                 blit_param, false, dst_ubwc,
+                  static_cast<VkSampleCountFlagBits>(dst_image->layout[0].nr_samples),
+                  static_cast<VkSampleCountFlagBits>(dst_image->layout[0].nr_samples));
+       coords(ops, cmd, cs, dst_offset, staging_offset, extent);
+@@ -3631,11 +3645,11 @@ tu_copy_image_to_image(struct tu_cmd_buffer *cmd,
+          ops->run(cmd, cs);
+       }
+    } else {
+-      tu_image_view_copy<CHIP>(&dst, dst_image, dst_format, &info->dstSubresource, dst_offset.z);
++      tu_image_view_copy<CHIP>(&dst, dst_image, dst_format, &info->dstSubresource, dst_offset.z, dst_ubwc);
+       tu_image_view_copy<CHIP>(&src, src_image, src_format, &info->srcSubresource, src_offset.z);
+ 
+       ops->setup(cmd, cs, src_format, dst_format, info->dstSubresource.aspectMask,
+-                 blit_param, false, dst_image->layout[0].ubwc,
++                 blit_param, false, dst_ubwc,
+                  static_cast<VkSampleCountFlagBits>(dst_image->layout[0].nr_samples),
+                  static_cast<VkSampleCountFlagBits>(dst_image->layout[0].nr_samples));
+       coords(ops, cmd, cs, dst_offset, src_offset, extent);
+@@ -4067,6 +4081,180 @@ tu_cmd_fill_buffer_addr(VkCommandBuffer commandBuffer,
+                                              data);
+ }
+ 
++/* Copy layers of an image onto itself, through a linear buffer. They are read as
++ * src_format, with UBWC or without, and written as dst_format without it.
++ */
++template <chip CHIP>
++static void
++tu_image_rewrite(struct tu_cmd_buffer *cmd,
++                 struct tu_image *image,
++                 bool src_ubwc,
++                 enum pipe_format src_format,
++                 enum pipe_format dst_format,
++                 const VkImageSubresourceRange *range)
++{
++   const struct blit_ops *ops = &r2d_ops<CHIP>;
++   struct tu_cs *cs = &cmd->cs;
++
++   cmd->state.cache.flush_bits |=
++      TU_CMD_FLAG_ALL_CLEAN | TU_CMD_FLAG_ALL_INVALIDATE | TU_CMD_FLAG_WAIT_FOR_IDLE;
++   tu_emit_cache_flush_ccu<CHIP>(cmd, cs, TU_CMD_CCU_SYSMEM);
++
++   struct fdl_layout src_layout = image->layout[0], dst_layout = image->layout[0];
++   src_layout.ubwc = src_ubwc;
++   dst_layout.ubwc = false;
++
++   const enum pipe_format formats[] = { src_format, dst_format };
++
++   for (uint32_t level = range->baseMipLevel;
++        level < range->baseMipLevel + range->levelCount; level++) {
++      const VkExtent2D extent = {
++         u_minify(image->layout[0].width0, level),
++         u_minify(image->layout[0].height0, level),
++      };
++
++      const struct fdl_image_params params = {
++         .format = src_format,
++         .nr_samples = 1,
++         .width0 = extent.width,
++         .height0 = extent.height,
++         .depth0 = 1,
++         .mip_levels = 1,
++         .array_size = 1,
++         .tile_mode = TILE6_LINEAR,
++      };
++      struct fdl_layout staging_layout = { 0 };
++      fdl6_layout_image(&staging_layout, &cmd->device->physical_device->dev_info,
++                        &params, NULL);
++
++      struct tu_bo *staging_bo;
++      VkResult result =
++         tu_get_scratch_bo(cmd->device, staging_layout.size, &staging_bo);
++      if (result != VK_SUCCESS) {
++         vk_command_buffer_set_error(&cmd->vk, result);
++         return;
++      }
++
++      for (uint32_t layer = 0; layer < range->layerCount; layer++) {
++         /* 0: to the buffer, 1: back */
++         for (unsigned back = 0; back < 2; back++) {
++            const enum pipe_format format = formats[back];
++            const struct fdl_layout *staging_layout_ptr = &staging_layout;
++            const struct fdl_layout *layout = back ? &dst_layout : &src_layout;
++            struct fdl_view_args args = {
++               .iova = image->iova,
++               .base_miplevel = level,
++               .level_count = 1,
++               .base_array_layer = range->baseArrayLayer + layer,
++               .layer_count = 1,
++               .swiz = { PIPE_SWIZZLE_X, PIPE_SWIZZLE_Y, PIPE_SWIZZLE_Z, PIPE_SWIZZLE_W },
++               .format = format,
++               .type = FDL_VIEW_TYPE_2D,
++            };
++            struct fdl6_view view, staging;
++            fdl6_view_init<CHIP>(&view, &layout, &args, false);
++            args.iova = staging_bo->iova;
++            args.base_array_layer = 0;
++            args.base_miplevel = 0;
++            fdl6_view_init<CHIP>(&staging, &staging_layout_ptr, &args, false);
++
++            ops->setup(cmd, cs, format, format, VK_IMAGE_ASPECT_COLOR_BIT, 0,
++                       false, false, VK_SAMPLE_COUNT_1_BIT, VK_SAMPLE_COUNT_1_BIT);
++            ops->coords(cmd, cs, (VkOffset2D) {}, (VkOffset2D) {}, extent);
++            ops->src(cmd, cs, back ? &staging : &view, 0, VK_FILTER_NEAREST, format);
++            ops->dst(cs, back ? &view : &staging, 0, format);
++            ops->run(cmd, cs);
++
++            tu_emit_event_write<CHIP>(cmd, cs, FD_CCU_CLEAN_COLOR);
++            tu_emit_event_write<CHIP>(cmd, cs, FD_CCU_INVALIDATE_COLOR);
++            tu_emit_event_write<CHIP>(cmd, cs, FD_CACHE_INVALIDATE);
++            tu_cs_emit_wfi(cs);
++         }
++      }
++   }
++
++   ops->teardown(cmd, cs);
++
++   cmd->state.cache.flush_bits |=
++      TU_CMD_FLAG_ALL_CLEAN | TU_CMD_FLAG_ALL_INVALIDATE |
++      TU_CMD_FLAG_WAIT_FOR_IDLE | TU_CMD_FLAG_WAIT_FOR_BR;
++}
++
++/* Mark every block as not compressed. */
++template <chip CHIP>
++void
++tu_image_init_flags(struct tu_cmd_buffer *cmd, struct tu_image *image)
++{
++   /* All views have no UBWC, nothing reads the flag buffer. */
++   if (image->ubwc_never_compressed)
++      return;
++
++   const struct fdl_layout *layout = &image->layout[0];
++
++   cmd->state.cache.flush_bits |=
++      TU_CMD_FLAG_ALL_CLEAN | TU_CMD_FLAG_ALL_INVALIDATE | TU_CMD_FLAG_WAIT_FOR_IDLE;
++   tu_emit_cache_flush_ccu<CHIP>(cmd, &cmd->cs, TU_CMD_CCU_SYSMEM);
++   tu_cmd_fill_buffer<CHIP>(tu_cmd_buffer_to_handle(cmd),
++                            image->iova + layout->ubwc_slices[0].offset,
++                            (uint64_t) layout->ubwc_layer_size *
++                               image->vk.array_layers * image->vk.extent.depth,
++                            0x1f1f1f1f);
++   cmd->state.cache.flush_bits |=
++      TU_CMD_FLAG_ALL_CLEAN | TU_CMD_FLAG_ALL_INVALIDATE |
++      TU_CMD_FLAG_WAIT_FOR_IDLE | TU_CMD_FLAG_WAIT_FOR_BR;
++}
++TU_GENX(tu_image_init_flags);
++
++/* See tu_image_demote(). It does no harm to an image that is not compressed. */
++template <chip CHIP>
++void
++tu_image_decompress(struct tu_cmd_buffer *cmd, struct tu_image *image)
++{
++   const enum pipe_format format =
++      util_format_linear(copy_format(image->vk.format, VK_IMAGE_ASPECT_COLOR_BIT));
++   const VkImageSubresourceRange range = {
++      .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
++      .baseMipLevel = 0,
++      .levelCount = image->vk.mip_levels,
++      .baseArrayLayer = 0,
++      /* 3D images with more than one level have no UBWC. */
++      .layerCount = image->vk.array_layers * image->vk.extent.depth,
++   };
++
++   tu_image_rewrite<CHIP>(cmd, image, true, format, format, &range);
++   tu_image_init_flags<CHIP>(cmd, image);
++}
++TU_GENX(tu_image_decompress);
++
++/* Put the components of a view with a swapped format into the order in which the
++ * CCU writes them to a tiled image, or back into the one that the format has in
++ * memory. Linear buffers are always in the latter.
++ */
++template <chip CHIP>
++void
++tu_image_view_swap(struct tu_cmd_buffer *cmd,
++                   const struct tu_image_view *iview,
++                   bool to_ccu)
++{
++   const enum pipe_format format =
++      util_format_linear(copy_format(iview->vk.format, VK_IMAGE_ASPECT_COLOR_BIT));
++   const uint32_t cpp = util_format_get_blocksize(format);
++   const enum pipe_format bits = cpp == 4 ? PIPE_FORMAT_R32_UINT :
++                                 cpp == 8 ? PIPE_FORMAT_R32G32_UINT :
++                                            PIPE_FORMAT_R32G32B32A32_UINT;
++   const VkImageSubresourceRange range = {
++      .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
++      .baseMipLevel = iview->vk.base_mip_level,
++      .levelCount = iview->vk.level_count,
++      .baseArrayLayer = iview->vk.base_array_layer,
++      .layerCount = iview->vk.layer_count,
++   };
++
++   tu_image_rewrite<CHIP>(cmd, iview->image, false, to_ccu ? bits : format,
++                          to_ccu ? format : bits, &range);
++}
++TU_GENX(tu_image_view_swap);
++
+ template <chip CHIP>
+ VKAPI_ATTR void VKAPI_CALL
+ tu_CmdFillBuffer(VkCommandBuffer commandBuffer,
+@@ -4123,8 +4311,9 @@ tu_CmdResolveImage2(VkCommandBuffer commandBuffer,
+    const struct blit_ops *ops =
+       shader_resolve ? &r3d_ops<CHIP> : &r2d_ops<CHIP>;
+ 
++   const bool dst_ubwc = tu_ubwc_write_image(cmd, dst_image);
+    ops->setup(cmd, cs, src_format, dst_format,
+-              VK_IMAGE_ASPECT_COLOR_BIT, 0, false, dst_image->layout[0].ubwc, 
++              VK_IMAGE_ASPECT_COLOR_BIT, 0, false, dst_ubwc,
+               shader_resolve ? src_samples : VK_SAMPLE_COUNT_1_BIT,
+               VK_SAMPLE_COUNT_1_BIT);
+ 
+@@ -4139,7 +4328,7 @@ tu_CmdResolveImage2(VkCommandBuffer commandBuffer,
+       coords(ops, cmd, cs, info->dstOffset, info->srcOffset, info->extent);
+ 
+       struct fdl6_view dst, src;
+-      tu_image_view_blit<CHIP>(&dst, dst_image, &info->dstSubresource, info->dstOffset.z);
++      tu_image_view_blit<CHIP>(&dst, dst_image, &info->dstSubresource, info->dstOffset.z, dst_ubwc);
+       tu_image_view_blit<CHIP>(&src, src_image, &info->srcSubresource, info->srcOffset.z);
+ 
+       for (uint32_t i = 0; i < layers; i++) {
+@@ -4340,7 +4529,8 @@ clear_image_cp_blit(struct tu_cmd_buffer *cmd,
+       format = PIPE_FORMAT_R32G32_UINT;
+    }
+ 
+-   ops->setup(cmd, cs, format, format, aspect_mask, 0, true, image->layout[0].ubwc,
++   const bool ubwc = tu_ubwc_write_image(cmd, image);
++   ops->setup(cmd, cs, format, format, aspect_mask, 0, true, ubwc,
+               static_cast<VkSampleCountFlagBits>(image->layout[0].nr_samples),
+               static_cast<VkSampleCountFlagBits>(image->layout[0].nr_samples));
+    if (e5b9g9r9_as_u32)
+@@ -4364,7 +4554,7 @@ clear_image_cp_blit(struct tu_cmd_buffer *cmd,
+          .baseArrayLayer = range->baseArrayLayer,
+          .layerCount = 1,
+       };
+-      tu_image_view_copy_blit<CHIP>(&dst, image, format, &subresource, 0, false);
++      tu_image_view_copy_blit<CHIP>(&dst, image, format, &subresource, 0, false, ubwc);
+ 
+       for (uint32_t i = 0; i < layer_count; i++) {
+          ops->dst(cs, &dst, i, format);
+@@ -4404,6 +4594,7 @@ clear_image_event_blit(struct tu_cmd_buffer *cmd,
+    }
+ 
+    struct tu_cs *cs = &cmd->cs;
++   const bool ubwc = tu_ubwc_write_image(cmd, image);
+ 
+    tu_cs_emit_regs(cs,
+                    RB_CLEAR_TARGET(A7XX, .clear_mode = CLEAR_MODE_SYSMEM));
+@@ -4445,7 +4636,7 @@ clear_image_event_blit(struct tu_cmd_buffer *cmd,
+          .baseArrayLayer = range->baseArrayLayer,
+          .layerCount = 1,
+       };
+-      tu_image_view_copy_blit<A7XX>(&dst, image, format, &subresource, 0, false);
++      tu_image_view_copy_blit<A7XX>(&dst, image, format, &subresource, 0, false, ubwc);
+ 
+       for (uint32_t layer = 0; layer < layer_count; layer++) {
+          event_blit_run<A7XX>(cmd, cs, NULL, &dst, layer,
+diff --git a/src/freedreno/vulkan/tu_clear_blit.h b/src/freedreno/vulkan/tu_clear_blit.h
+index feffa54..cacb055 100644
+--- a/src/freedreno/vulkan/tu_clear_blit.h
++++ b/src/freedreno/vulkan/tu_clear_blit.h
+@@ -105,6 +105,20 @@ tu_store_gmem_attachment(struct tu_cmd_buffer *cmd,
+ void
+ tu_choose_gmem_layout(struct tu_cmd_buffer *cmd);
+ 
++template <chip CHIP>
++void
++tu_image_decompress(struct tu_cmd_buffer *cmd, struct tu_image *image);
++
++template <chip CHIP>
++void
++tu_image_init_flags(struct tu_cmd_buffer *cmd, struct tu_image *image);
++
++template <chip CHIP>
++void
++tu_image_view_swap(struct tu_cmd_buffer *cmd,
++                   const struct tu_image_view *iview,
++                   bool to_ccu);
++
+ void
+ tu_cmd_fill_buffer_addr(VkCommandBuffer commandBuffer,
+                         VkDeviceAddress dstAddr,
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 4924f47..d0befe8 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -3162,6 +3162,9 @@ tu_emit_input_attachments(struct tu_cmd_buffer *cmd,
+       uint32_t cpp = att->cpp;
+ 
+       memcpy(dst, iview->view.descriptor, FDL6_TEX_CONST_DWORDS * 4);
++      /* Inside the render pass the data is in the order of the CCU. */
++      if (iview->swapped)
++         tu_desc_set_swap<CHIP>(dst, WZYX);
+ 
+       /* Cube descriptors require a different sampling instruction in shader,
+        * however we don't know whether image is a cube or not until the start
+@@ -4639,6 +4642,8 @@ tu_cmd_buffer_destroy(struct vk_command_buffer *vk_cmd_buffer)
+    tu_cs_finish(&cmd_buffer->pre_chain.draw_cs);
+    tu_cs_finish(&cmd_buffer->pre_chain.draw_epilogue_cs);
+ 
++   util_dynarray_fini(&cmd_buffer->ubwc_writes);
++
+    if (TU_DEBUG_START(CHECK_CMD_BUFFER_STATUS)) {
+       tu_cmd_buffer_status_check_idle(cmd_buffer);
+       tu_bo_unmap(cmd_buffer->device, cmd_buffer->status_bo, false);
+@@ -4726,6 +4731,8 @@ tu_reset_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer,
+    tu_cs_reset(&cmd_buffer->pre_chain.draw_cs);
+    tu_cs_reset(&cmd_buffer->pre_chain.draw_epilogue_cs);
+ 
++   util_dynarray_clear(&cmd_buffer->ubwc_writes);
++
+    cmd_buffer->state.last_compute_state_iova = 0;
+    cmd_buffer->state.last_compute_state_size = 0;
+    cmd_buffer->autotune_ctx.reset(*cmd_buffer->device->autotune);
+@@ -5898,6 +5905,8 @@ tu_EndCommandBuffer(VkCommandBuffer commandBuffer)
+    if (cmd_buffer->state.pass) {
+       tu_clean_all_pending(&cmd_buffer->state.renderpass_cache);
+       tu_emit_cache_flush_renderpass<CHIP>(cmd_buffer);
++   } else {
++      tu_ubwc_sync(cmd_buffer);
+    }
+ 
+    /* A suspended chain is rendered after cs, so in order to not lose the flushes - do them here. */
+@@ -6823,6 +6832,166 @@ tu_render_pass_state_merge(struct tu_cmd_buffer *cmd, const struct tu_render_pas
+    dst->drawcall_count += src->drawcall_count;
+ }
+ 
++/* Remember that the image was written with UBWC. */
++void
++tu_ubwc_add_write(struct tu_cmd_buffer *cmd, struct tu_image *image)
++{
++   p_atomic_set(&image->ubwc_touched, 1);
++   util_dynarray_foreach (&cmd->ubwc_writes, struct tu_image *, write) {
++      if (*write == image)
++         return;
++   }
++   util_dynarray_append(&cmd->ubwc_writes, image);
++   /* Look at the list at the next tu_ubwc_sync(). */
++   cmd->ubwc_demote_count = ~0u;
++}
++
++void
++tu_ubwc_add_writes(struct tu_cmd_buffer *cmd, const struct tu_cmd_buffer *from)
++{
++   util_dynarray_foreach (&from->ubwc_writes, struct tu_image *, write)
++      tu_ubwc_add_write(cmd, *write);
++}
++
++/* Decompress what this command buffer wrote with UBWC, if the image was demoted
++ * since. Called outside of a render pass or before one is emitted, in front of
++ * everything that could read the image with another format.
++ */
++void
++tu_ubwc_sync(struct tu_cmd_buffer *cmd)
++{
++   if (!cmd->ubwc_writes.size)
++      return;
++
++   const uint32_t count = p_atomic_read(&cmd->device->ubwc_demote_count);
++   if (count == cmd->ubwc_demote_count)
++      return;
++   cmd->ubwc_demote_count = count;
++
++   struct tu_image **keep =
++      static_cast<struct tu_image **>(util_dynarray_begin(&cmd->ubwc_writes));
++   unsigned kept = 0;
++   util_dynarray_foreach (&cmd->ubwc_writes, struct tu_image *, write) {
++      if (p_atomic_read(&(*write)->ubwc_demoted))
++         TU_CALLX(cmd->device, tu_image_decompress)(cmd, *write);
++      else
++         keep[kept++] = *write;
++   }
++   cmd->ubwc_writes.size = kept * sizeof(*keep);
++}
++
++/* Before a command outside of a render pass writes the image. Returns whether
++ * it has to do that with UBWC.
++ */
++bool
++tu_ubwc_write_image(struct tu_cmd_buffer *cmd, struct tu_image *image)
++{
++   if (!image->ubwc_demotable)
++      return image->layout[0].ubwc;
++
++   tu_ubwc_sync(cmd);
++
++   if (tu_image_is_demoted(image)) {
++      bool compressed = false;
++      util_dynarray_foreach (&cmd->ubwc_writes, struct tu_image *, write)
++         compressed |= *write == image;
++      if (!compressed)
++         return false;
++   }
++
++   tu_ubwc_add_write(cmd, image);
++   return true;
++}
++
++/* The contents of an image go away, and with them what its flag buffer says. No
++ * image is used without that happening first.
++ */
++static void
++tu_ubwc_discard_image(struct tu_cmd_buffer *cmd, struct tu_image *image)
++{
++   tu_ubwc_sync(cmd);
++   if (tu_image_is_demoted(image))
++      TU_CALLX(cmd->device, tu_image_init_flags)(cmd, image);
++   else
++      tu_ubwc_add_write(cmd, image);
++}
++
++void
++tu_ubwc_barrier(struct tu_cmd_buffer *cmd, const VkDependencyInfo *dep_info)
++{
++   for (uint32_t i = 0; i < dep_info->imageMemoryBarrierCount; i++) {
++      const VkImageMemoryBarrier2 *barrier = &dep_info->pImageMemoryBarriers[i];
++      VK_FROM_HANDLE(tu_image, image, barrier->image);
++
++      if (!image->ubwc_demotable || cmd->state.pass ||
++          (barrier->oldLayout != VK_IMAGE_LAYOUT_UNDEFINED &&
++           barrier->oldLayout != VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT))
++         continue;
++
++      tu_ubwc_discard_image(cmd, image);
++   }
++}
++
++/* Choose how the attachments of the render pass that begins are written. */
++static void
++tu_ubwc_begin_attachments(struct tu_cmd_buffer *cmd, bool resuming, bool suspending)
++{
++   const struct tu_render_pass *pass = cmd->state.pass;
++   bool demotable = false;
++
++   for (unsigned i = 0; i < pass->attachment_count; i++) {
++      const struct tu_image_view *iview = cmd->state.attachments[i];
++      if (!iview || !iview->image->ubwc_demotable)
++         continue;
++      demotable = true;
++      if (iview->foreign)
++         tu_image_demote(iview->image);
++   }
++
++   tu_ubwc_sync(cmd);
++
++   if (!demotable)
++      return;
++
++   for (unsigned i = 0; i < pass->attachment_count; i++) {
++      const struct tu_image_view *iview = cmd->state.attachments[i];
++      if (!iview || !iview->image->ubwc_demotable)
++         continue;
++
++      if (pass->attachments[i].initial_undefined)
++         tu_ubwc_discard_image(cmd, iview->image);
++
++      if (iview->swapped && !resuming) {
++         TU_CALLX(cmd->device, tu_image_view_swap)(cmd, iview, true);
++      } else if (iview->raw && !resuming && !suspending &&
++                 tu_image_is_demoted(iview->image)) {
++         /* The parts of a suspended render pass have to agree with each other,
++          * so these always use UBWC.
++          */
++         bool compressed = false;
++         util_dynarray_foreach (&cmd->ubwc_writes, struct tu_image *, write)
++            compressed |= *write == iview->image;
++         if (!compressed)
++            cmd->state.attachments[i] = iview->raw;
++      }
++   }
++}
++
++/* After the render pass was emitted. */
++void
++tu_ubwc_end_attachments(struct tu_cmd_buffer *cmd)
++{
++   for (unsigned i = 0; i < cmd->state.pass->attachment_count; i++) {
++      const struct tu_image_view *iview = cmd->state.attachments[i];
++      if (!iview || !iview->image->ubwc_demotable)
++         continue;
++      if (iview->swapped)
++         TU_CALLX(cmd->device, tu_image_view_swap)(cmd, iview, false);
++      else if (iview->raw)
++         tu_ubwc_add_write(cmd, iview->image);
++   }
++}
++
+ void
+ tu_restore_suspended_pass(struct tu_cmd_buffer *cmd,
+                           struct tu_cmd_buffer *suspended)
+@@ -6939,8 +7108,10 @@ tu_CmdExecuteCommands(VkCommandBuffer commandBuffer,
+ 
+    assert(commandBufferCount > 0);
+ 
+-   if (!cmd->state.pass)
++   if (!cmd->state.pass) {
+       TU_CALLX(cmd->device, tu_end_cs_instrlen_workaround)(cmd, &cmd->cs);
++      tu_ubwc_sync(cmd);
++   }
+ 
+    /* Emit any pending flushes. */
+    if (cmd->state.pass) {
+@@ -6954,6 +7125,11 @@ tu_CmdExecuteCommands(VkCommandBuffer commandBuffer,
+    for (uint32_t i = 0; i < commandBufferCount; i++) {
+       VK_FROM_HANDLE(tu_cmd_buffer, secondary, pCmdBuffers[i]);
+ 
++      if (i && !cmd->state.pass) {
++         tu_ubwc_sync(cmd);
++         TU_CALLX(cmd->device, tu_emit_cache_flush)(cmd);
++      }
++
+ #ifdef HAVE_PERFETTO
+       /* Propagate viewport/scissor state so that we can emit the correct
+        * state for Perfetto's binInfo. Avoid setting dirty flags to prevent
+@@ -7144,7 +7320,9 @@ tu_CmdExecuteCommands(VkCommandBuffer commandBuffer,
+                   const struct VkOffset2D *fdm_offsets =
+                      cmd->pre_chain.fdm_offset ?
+                      cmd->pre_chain.fdm_offsets : NULL;
++                  tu_ubwc_sync(cmd);
+                   TU_CALLX(cmd->device, tu_cmd_render)(cmd, fdm_offsets);
++                  tu_ubwc_end_attachments(cmd);
+                   if (cmd->state.suspend_resume == SR_IN_CHAIN)
+                      cmd->state.suspend_resume = SR_NONE;
+                   else
+@@ -7189,6 +7367,7 @@ tu_CmdExecuteCommands(VkCommandBuffer commandBuffer,
+       }
+ 
+       cmd->state.index_size = secondary->state.index_size; /* for restart index update */
++      tu_ubwc_add_writes(cmd, secondary);
+    }
+    cmd->state.dirty = ~0u; /* TODO: set dirty only what needs to be */
+ 
+@@ -7215,6 +7394,27 @@ tu_CmdExecuteCommands(VkCommandBuffer commandBuffer,
+    }
+ }
+ 
++/* Whether what these stages wrote has to leave UCHE before an image is read with
++ * UBWC. Apart from ubwc_coherency_quirk that is the case for images that were
++ * demoted: a shader writes them without UBWC, but descriptors from before and
++ * transfers read them with it, and would not see what is still in UCHE.
++ */
++static bool
++tu_shader_write_needs_clean(struct tu_device *dev, VkPipelineStageFlags2 stages)
++{
++   return (dev->physical_device->info->props.ubwc_coherency_quirk ||
++           p_atomic_read(&dev->ubwc_demote_count)) &&
++          (stages &
++           (VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
++            VK_PIPELINE_STAGE_2_TESSELLATION_CONTROL_SHADER_BIT |
++            VK_PIPELINE_STAGE_2_TESSELLATION_EVALUATION_SHADER_BIT |
++            VK_PIPELINE_STAGE_2_GEOMETRY_SHADER_BIT |
++            VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
++            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
++            VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT |
++            VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT));
++}
++
+ template <chip CHIP>
+ static void
+ tu_subpass_barrier(struct tu_cmd_buffer *cmd_buffer,
+@@ -7255,6 +7455,12 @@ tu_subpass_barrier(struct tu_cmd_buffer *cmd_buffer,
+          dst_flags |= TU_ACCESS_UCHE_READ;
+    }
+ 
++   if (p_atomic_read(&cmd_buffer->device->ubwc_demote_count) &&
++       tu_shader_write_needs_clean(cmd_buffer->device, src_stage_vk)) {
++      cache->flush_bits |= TU_CMD_FLAG_CACHE_CLEAN;
++      cache->pending_flush_bits &= ~TU_CMD_FLAG_CACHE_CLEAN;
++   }
++
+    tu_flush_for_access<CHIP>(cmd_buffer->device, cache, src_flags, dst_flags);
+ 
+    enum tu_stage src_stage = vk2tu_src_stage(cmd_buffer->device, src_stage_vk);
+@@ -7714,6 +7920,8 @@ tu_CmdBeginRenderPass2(VkCommandBuffer commandBuffer,
+          cmd->state.framebuffer->attachments[fb_idx];
+    }
+ 
++   tu_ubwc_begin_attachments(cmd, false, false);
++
+    if (pass->attachment_count) {
+       for (unsigned i = 0; i < MIN2(pRenderPassBegin->clearValueCount,
+                                     pass->user_attachment_count); i++) {
+@@ -7946,6 +8154,10 @@ tu_CmdBeginRendering(VkCommandBuffer commandBuffer,
+       return;
+    }
+ 
++   tu_ubwc_begin_attachments(cmd,
++                             pRenderingInfo->flags & VK_RENDERING_RESUMING_BIT,
++                             pRenderingInfo->flags & VK_RENDERING_SUSPENDING_BIT);
++
+    tu_choose_gmem_layout(cmd);
+ 
+    cmd->state.renderpass_cache.pending_flush_bits =
+@@ -10754,6 +10966,8 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
+        (info->blocks[0] == 0 || info->blocks[1] == 0 || info->blocks[2] == 0))
+       return;
+ 
++   tu_ubwc_sync(cmd);
++
+    struct tu_cs *cs = &cmd->cs;
+    struct tu_shader *shader = cmd->state.shaders[MESA_SHADER_COMPUTE];
+ 
+@@ -11116,7 +11330,9 @@ tu_CmdEndRenderPass2(VkCommandBuffer commandBuffer,
+ 
+    tu_cs_end(&cmd_buffer->draw_cs);
+    tu_cs_end(&cmd_buffer->draw_epilogue_cs);
++   tu_ubwc_sync(cmd_buffer);
+    TU_CALLX(cmd_buffer->device, tu_cmd_render)(cmd_buffer, fdm_offsets);
++   tu_ubwc_end_attachments(cmd_buffer);
+ 
+    cmd_buffer->state.cache.pending_flush_bits |=
+       cmd_buffer->state.renderpass_cache.pending_flush_bits;
+@@ -11179,7 +11395,9 @@ tu_CmdEndRendering2EXT(VkCommandBuffer commandBuffer,
+           */
+          tu_disable_draw_states(cmd_buffer, &cmd_buffer->cs);
+       } else {
++         tu_ubwc_sync(cmd_buffer);
+          TU_CALLX(cmd_buffer->device, tu_cmd_render)(cmd_buffer, fdm_offsets);
++         tu_ubwc_end_attachments(cmd_buffer);
+       }
+ 
+       tu_reset_render_pass(cmd_buffer);
+@@ -11380,7 +11598,7 @@ tu_barrier(struct tu_cmd_buffer *cmd,
+          dst_flags |= TU_ACCESS_UCHE_READ;
+    }
+ 
+-   /* a750 has a HW bug where writing a UBWC compressed image with a compute
++   /* See tu_shader_write_needs_clean(). a750 has a HW bug where writing a UBWC compressed image with a compute
+     * shader followed by reading it as a texture (or readonly image) requires
+     * a CACHE_CLEAN event. Some notes about this bug:
+     * - It only happens after a blit happens.
+@@ -11395,16 +11613,7 @@ tu_barrier(struct tu_cmd_buffer *cmd,
+     * we can't use that to insert the flush. Instead we use the shader source
+     * stage.
+     */
+-   if (cmd->device->physical_device->info->props.ubwc_coherency_quirk &&
+-       (srcStage &
+-        (VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+-         VK_PIPELINE_STAGE_2_TESSELLATION_CONTROL_SHADER_BIT |
+-         VK_PIPELINE_STAGE_2_TESSELLATION_EVALUATION_SHADER_BIT |
+-         VK_PIPELINE_STAGE_2_GEOMETRY_SHADER_BIT |
+-         VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |
+-         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+-         VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT |
+-         VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT))) {
++   if (tu_shader_write_needs_clean(cmd->device, srcStage)) {
+       cache->flush_bits |= TU_CMD_FLAG_CACHE_CLEAN;
+       cache->pending_flush_bits &= ~TU_CMD_FLAG_CACHE_CLEAN;
+    }
+@@ -11430,6 +11639,7 @@ tu_CmdPipelineBarrier2(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(tu_cmd_buffer, cmd_buffer, commandBuffer);
+ 
+    tu_barrier(cmd_buffer, 1, pDependencyInfo, false);
++   tu_ubwc_barrier(cmd_buffer, pDependencyInfo);
+ }
+ 
+ template <chip CHIP>
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index ac4a5b7..10c60ec 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -787,6 +787,12 @@ struct tu_cmd_buffer
+    struct tu_subpass dynamic_subpasses[2];
+    struct tu_framebuffer dynamic_framebuffer;
+ 
++   /* Demotable images that this command buffer wrote with UBWC and did not
++    * decompress since then, see tu_image_demote().
++    */
++   struct util_dynarray ubwc_writes; /* struct tu_image * */
++   uint32_t ubwc_demote_count;
++
+    struct tu_cs cs;
+    struct tu_cs draw_cs;
+    struct tu_cs tile_store_cs;
+@@ -885,6 +891,24 @@ void tu_emit_cache_flush_ccu(struct tu_cmd_buffer *cmd_buffer,
+                              struct tu_cs *cs,
+                              enum tu_cmd_ccu_state ccu_state);
+ 
++void
++tu_ubwc_add_write(struct tu_cmd_buffer *cmd, struct tu_image *image);
++
++void
++tu_ubwc_add_writes(struct tu_cmd_buffer *cmd, const struct tu_cmd_buffer *from);
++
++void
++tu_ubwc_sync(struct tu_cmd_buffer *cmd);
++
++bool
++tu_ubwc_write_image(struct tu_cmd_buffer *cmd, struct tu_image *image);
++
++void
++tu_ubwc_barrier(struct tu_cmd_buffer *cmd, const VkDependencyInfo *dep_info);
++
++void
++tu_ubwc_end_attachments(struct tu_cmd_buffer *cmd);
++
+ void
+ tu_append_pre_chain(struct tu_cmd_buffer *cmd,
+                     struct tu_cmd_buffer *secondary);
+diff --git a/src/freedreno/vulkan/tu_descriptor_set.cc b/src/freedreno/vulkan/tu_descriptor_set.cc
+index deeb5a9..b991ed5 100644
+--- a/src/freedreno/vulkan/tu_descriptor_set.cc
++++ b/src/freedreno/vulkan/tu_descriptor_set.cc
+@@ -223,6 +223,9 @@ tu_CreateDescriptorSetLayout(
+       set_layout->binding[b].offset = set_layout->size;
+       set_layout->binding[b].dynamic_offset_offset = dynamic_offset_size;
+       set_layout->binding[b].shader_stages = binding->stageFlags;
++      if ((pCreateInfo->flags & VK_DESCRIPTOR_SET_LAYOUT_CREATE_DESCRIPTOR_BUFFER_BIT_EXT) ||
++          (binding_flags & VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT))
++         tu_device_set_late_descriptors(device);
+       set_layout->binding[b].partially_bound =
+          /* Descriptor buffer implies PARTIALLY_BOUND. From a NOTE in the
+           * spec: "The requirements above imply that all descriptor bindings
+@@ -1226,6 +1229,18 @@ write_ubo_descriptor(uint32_t *dst, const VkDescriptorBufferInfo *buffer_info)
+    memset(dst + 2, 0, (FDL6_TEX_CONST_DWORDS - 2) * sizeof(uint32_t));
+ }
+ 
++static inline const struct tu_image_view *
++tu_resolve_ubwc_iview(const struct tu_image_view *iview, bool is_storage)
++{
++   if (unlikely(iview->image->ubwc_demotable)) {
++      if (iview->foreign || is_storage)
++         tu_image_demote(iview->image);
++      if (iview->raw && tu_image_is_demoted(iview->image))
++         return iview->raw;
++   }
++   return iview;
++}
++
+ static void
+ write_image_descriptor(uint32_t *dst,
+                        VkDescriptorType descriptor_type,
+@@ -1236,7 +1251,9 @@ write_image_descriptor(uint32_t *dst,
+       return;
+    }
+ 
+-   VK_FROM_HANDLE(tu_image_view, iview, image_info->imageView);
++   VK_FROM_HANDLE(tu_image_view, iview_raw, image_info->imageView);
++   const struct tu_image_view *iview = tu_resolve_ubwc_iview(
++      iview_raw, descriptor_type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE);
+ 
+    if (descriptor_type == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) {
+       memcpy(dst, iview->view.storage_descriptor, sizeof(iview->view.storage_descriptor));
+@@ -1448,7 +1465,8 @@ tu_update_descriptor_sets(const struct tu_device *device,
+          if (likely(!samplers)) {
+             for (j = 0; j < count; ++j, ++iinfo, ptr += stride) {
+                if (likely(iinfo->imageView != VK_NULL_HANDLE)) {
+-                  VK_FROM_HANDLE(tu_image_view, iview, iinfo->imageView);
++                  VK_FROM_HANDLE(tu_image_view, iview_raw, iinfo->imageView);
++                  const struct tu_image_view *iview = tu_resolve_ubwc_iview(iview_raw, false);
+                   memcpy(ptr, iview->view.descriptor, sizeof(iview->view.descriptor));
+                } else {
+                   memset(ptr, 0, FDL6_TEX_CONST_DWORDS * sizeof(uint32_t));
+@@ -1502,7 +1520,8 @@ tu_update_descriptor_sets(const struct tu_device *device,
+          const VkDescriptorImageInfo *iinfo = writeset->pImageInfo;
+          for (j = 0; j < count; ++j, ++iinfo, ptr += stride) {
+             if (likely(iinfo->imageView != VK_NULL_HANDLE)) {
+-               VK_FROM_HANDLE(tu_image_view, iview, iinfo->imageView);
++               VK_FROM_HANDLE(tu_image_view, iview_raw, iinfo->imageView);
++               const struct tu_image_view *iview = tu_resolve_ubwc_iview(iview_raw, false);
+                memcpy(ptr, iview->view.descriptor, sizeof(iview->view.descriptor));
+             } else {
+                memset(ptr, 0, FDL6_TEX_CONST_DWORDS * sizeof(uint32_t));
+@@ -1516,7 +1535,8 @@ tu_update_descriptor_sets(const struct tu_device *device,
+          const VkDescriptorImageInfo *iinfo = writeset->pImageInfo;
+          for (j = 0; j < count; ++j, ++iinfo, ptr += stride) {
+             if (likely(iinfo->imageView != VK_NULL_HANDLE)) {
+-               VK_FROM_HANDLE(tu_image_view, iview, iinfo->imageView);
++               VK_FROM_HANDLE(tu_image_view, iview_raw, iinfo->imageView);
++               const struct tu_image_view *iview = tu_resolve_ubwc_iview(iview_raw, true);
+                memcpy(ptr, iview->view.storage_descriptor,
+                       sizeof(iview->view.storage_descriptor));
+             } else {
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 94ed0a6..fe2379f 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -2941,6 +2941,7 @@ tu_device_destroy_mutexes(struct tu_device *device)
+    u_rwlock_destroy(&device->dma_bo_lock);
+    u_rwlock_destroy(&device->vm_bind_fence_lock);
+    mtx_destroy(&device->submit_mutex);
++   mtx_destroy(&device->ubwc_mutex);
+ 
+    if (device->physical_device->has_set_iova) {
+       mtx_destroy(&device->vma_mutex);
+@@ -3068,6 +3069,8 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+    u_rwlock_init(&device->dma_bo_lock);
+    u_rwlock_init(&device->vm_bind_fence_lock);
+    mtx_init(&device->submit_mutex, mtx_plain);
++   mtx_init(&device->ubwc_mutex, mtx_plain);
++   list_inithead(&device->ubwc_images);
+ 
+    if (physical_device->has_set_iova) {
+       mtx_init(&device->vma_mutex, mtx_plain);
+diff --git a/src/freedreno/vulkan/tu_device.h b/src/freedreno/vulkan/tu_device.h
+index f0f75e4..4b76a2c 100644
+--- a/src/freedreno/vulkan/tu_device.h
++++ b/src/freedreno/vulkan/tu_device.h
+@@ -254,6 +254,8 @@ struct tu6_global
+ 
+    /* For recycling command buffers for dynamic suspend/resume comamnds */
+    volatile uint32_t dynamic_rendering_fence;
++   /* The same for the ones which decompress images, see tu_image_demote() */
++   volatile uint32_t ubwc_fence;
+ 
+    volatile uint32_t dbg_one;
+    volatile uint32_t dbg_gmem_total_loads;
+@@ -449,6 +451,16 @@ struct tu_device
+    VkCommandPool dynamic_rendering_pool;
+    uint32_t dynamic_rendering_fence;
+ 
++   /* See tu_image_demote() */
++   mtx_t ubwc_mutex;
++   struct util_dynarray ubwc_demote_pending; /* struct tu_image * */
++   struct util_dynarray ubwc_cmdbufs_pending;
++   uint32_t ubwc_fence;
++   uint32_t ubwc_demote_count;
++   struct list_head ubwc_images; /* demotable ones that are not demoted */
++   bool ubwc_late_descriptors;
++   uint64_t ubwc_demoted_keys[256];
++
+    /* Condition variable for timeline semaphore to notify waiters when a
+     * new submit is executed. */
+    struct u_cnd_monotonic timeline_cond;
+diff --git a/src/freedreno/vulkan/tu_dynamic_rendering.cc b/src/freedreno/vulkan/tu_dynamic_rendering.cc
+index 7101bbd..c7399d6 100644
+--- a/src/freedreno/vulkan/tu_dynamic_rendering.cc
++++ b/src/freedreno/vulkan/tu_dynamic_rendering.cc
+@@ -20,6 +20,7 @@
+ 
+ #include "tu_dynamic_rendering.h"
+ 
++#include "tu_clear_blit.h"
+ #include "tu_cmd_buffer.h"
+ #include "tu_cs.h"
+ 
+@@ -29,22 +30,23 @@ struct dynamic_rendering_entry {
+ };
+ 
+ static VkResult
+-get_cmd_buffer(struct tu_device *dev, struct tu_cmd_buffer **cmd_buffer_out)
++get_cmd_buffer(struct tu_device *dev,
++               struct util_dynarray *pending,
++               uint32_t fence,
++               uint32_t *last_fence,
++               struct tu_cmd_buffer **cmd_buffer_out)
+ {
+-   struct tu6_global *global = dev->global_bo_map;
+-
+    /* Note: because QueueSubmit is serialized, we don't need any locks here.
+     */
+-   uint32_t fence = global->dynamic_rendering_fence;
+ 
+    /* Go through the entries and return the finished ones to the pool,
+     * shrinking the array of pending entries.
+     */
+    struct dynamic_rendering_entry *new_entry =
+       static_cast<struct dynamic_rendering_entry *>(util_dynarray_begin(
+-         &dev->dynamic_rendering_pending));
++         pending));
+    uint32_t entries = 0;
+-   util_dynarray_foreach(&dev->dynamic_rendering_pending,
++   util_dynarray_foreach(pending,
+                          struct dynamic_rendering_entry, entry) {
+       if (entry->fence <= fence) {
+          VkCommandBuffer vk_buf = tu_cmd_buffer_to_handle(entry->cmd_buffer);
+@@ -57,7 +59,7 @@ get_cmd_buffer(struct tu_device *dev, struct tu_cmd_buffer **cmd_buffer_out)
+       }
+    }
+    UNUSED void *dummy =
+-     util_dynarray_resize(&dev->dynamic_rendering_pending,
++     util_dynarray_resize(pending,
+                           struct dynamic_rendering_entry, entries);
+ 
+    VkCommandBuffer vk_buf;
+@@ -77,10 +79,10 @@ get_cmd_buffer(struct tu_device *dev, struct tu_cmd_buffer **cmd_buffer_out)
+ 
+    struct dynamic_rendering_entry entry = {
+       .cmd_buffer = cmd_buffer,
+-      .fence = ++dev->dynamic_rendering_fence,
++      .fence = ++*last_fence,
+    };
+ 
+-   util_dynarray_append(&dev->dynamic_rendering_pending, entry);
++   util_dynarray_append(pending, entry);
+    *cmd_buffer_out = cmd_buffer;
+ 
+    return VK_SUCCESS;
+@@ -91,6 +93,8 @@ tu_init_dynamic_rendering(struct tu_device *dev)
+ {
+    dev->dynamic_rendering_pending = UTIL_DYNARRAY_INIT;
+    dev->dynamic_rendering_fence = 0;
++   dev->ubwc_cmdbufs_pending = UTIL_DYNARRAY_INIT;
++   dev->ubwc_demote_pending = UTIL_DYNARRAY_INIT;
+ 
+    const VkCommandPoolCreateInfo create_info = {
+       .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+@@ -111,6 +115,104 @@ tu_destroy_dynamic_rendering(struct tu_device *dev)
+                                 dev->dynamic_rendering_pool,
+                                 &dev->vk.alloc);
+    util_dynarray_fini(&dev->dynamic_rendering_pending);
++   util_dynarray_fini(&dev->ubwc_cmdbufs_pending);
++   util_dynarray_fini(&dev->ubwc_demote_pending);
++}
++
++/* Append a command buffer that decompresses the images. */
++static VkResult
++append_decompress(struct tu_device *dev,
++                  struct util_dynarray *cmds,
++                  struct util_dynarray *images)
++{
++   struct tu_cmd_buffer *cmd;
++   VkResult result = get_cmd_buffer(dev, &dev->ubwc_cmdbufs_pending,
++                                    dev->global_bo_map->ubwc_fence,
++                                    &dev->ubwc_fence, &cmd);
++   if (result != VK_SUCCESS)
++      return result;
++
++   const VkCommandBufferBeginInfo begin = {
++      .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
++      .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
++   };
++   tu_BeginCommandBuffer(tu_cmd_buffer_to_handle(cmd), &begin);
++   util_dynarray_foreach (images, struct tu_image *, image) {
++      TU_CALLX(dev, tu_image_decompress)(cmd, *image);
++      (*image)->ubwc_fence = dev->ubwc_fence;
++   }
++   TU_CALLX(dev, tu_emit_cache_flush)(cmd);
++   tu_cs_emit_wfi(&cmd->cs);
++   tu_cs_emit_pkt7(&cmd->cs, CP_MEM_WRITE, 3);
++   tu_cs_emit_qw(&cmd->cs, global_iova(cmd, ubwc_fence));
++   tu_cs_emit(&cmd->cs, dev->ubwc_fence);
++   result = TU_CALLX(dev, tu_EndCommandBuffer)(tu_cmd_buffer_to_handle(cmd));
++
++   util_dynarray_append(cmds, cmd);
++   util_dynarray_clear(images);
++   return result;
++}
++
++/* Images that were demoted after a command buffer wrote them with UBWC have to
++ * be decompressed before the next one may read them, see tu_image_demote().
++ */
++VkResult
++tu_insert_ubwc_cmdbufs(struct tu_device *dev,
++                       struct tu_cmd_buffer ***cmds_ptr,
++                       uint32_t *size)
++{
++   struct tu_cmd_buffer **old_cmds = *cmds_ptr;
++   VkResult result = VK_SUCCESS;
++
++   if (!*size || !p_atomic_read(&dev->ubwc_demote_count))
++      return VK_SUCCESS;
++
++   struct util_dynarray cmds = UTIL_DYNARRAY_INIT;
++   struct util_dynarray images = UTIL_DYNARRAY_INIT;
++
++   /* Held to the end, so that no image goes away before its fence is set. */
++   mtx_lock(&dev->ubwc_mutex);
++
++   if (dev->ubwc_demote_pending.size) {
++      util_dynarray_append_dynarray(&images, &dev->ubwc_demote_pending);
++      result = append_decompress(dev, &cmds, &images);
++      if (result == VK_SUCCESS)
++         util_dynarray_clear(&dev->ubwc_demote_pending);
++   }
++
++   for (unsigned i = 0; i < *size && result == VK_SUCCESS; i++) {
++      util_dynarray_append(&cmds, old_cmds[i]);
++
++      util_dynarray_foreach (&old_cmds[i]->ubwc_writes, struct tu_image *, image) {
++         if (p_atomic_read(&(*image)->ubwc_demoted))
++            util_dynarray_append(&images, *image);
++      }
++
++      /* Not between the parts of a suspended render pass. */
++      if (images.size && (old_cmds[i]->state.suspend_resume == SR_NONE ||
++                          old_cmds[i]->state.suspend_resume == SR_AFTER_PRE_CHAIN))
++         result = append_decompress(dev, &cmds, &images);
++   }
++
++   mtx_unlock(&dev->ubwc_mutex);
++
++   const uint32_t count = util_dynarray_num_elements(&cmds, struct tu_cmd_buffer *);
++   if (result == VK_SUCCESS && count != *size) {
++      struct tu_cmd_buffer **new_cmds = static_cast<struct tu_cmd_buffer **>(
++         vk_alloc(&dev->vk.alloc, cmds.size, alignof(struct tu_cmd_buffer *),
++                  VK_SYSTEM_ALLOCATION_SCOPE_DEVICE));
++      if (new_cmds) {
++         memcpy(new_cmds, cmds.data, cmds.size);
++         *cmds_ptr = new_cmds;
++         *size = count;
++      } else {
++         result = VK_ERROR_OUT_OF_HOST_MEMORY;
++      }
++   }
++
++   util_dynarray_fini(&cmds);
++   util_dynarray_fini(&images);
++   return result;
+ }
+ 
+ VkResult
+@@ -148,7 +250,9 @@ tu_insert_dynamic_cmdbufs(struct tu_device *dev,
+          const struct VkOffset2D *fdm_offsets =
+             cmd_buffer->pre_chain.fdm_offset ?
+             cmd_buffer->pre_chain.fdm_offsets : NULL;
++         tu_ubwc_sync(cmd_buffer);
+          TU_CALLX(dev, tu_cmd_render)(cmd_buffer, fdm_offsets);
++         tu_ubwc_end_attachments(cmd_buffer);
+ 
+          tu_cs_emit_pkt7(&cmd_buffer->cs, CP_MEM_WRITE, 3);
+          tu_cs_emit_qw(&cmd_buffer->cs,
+@@ -170,7 +274,10 @@ tu_insert_dynamic_cmdbufs(struct tu_device *dev,
+       case SR_IN_CHAIN:
+       case SR_IN_CHAIN_AFTER_PRE_CHAIN: {
+          assert(!cmd_buffer);
+-         VkResult result = get_cmd_buffer(dev, &cmd_buffer);
++         VkResult result = get_cmd_buffer(
++            dev, &dev->dynamic_rendering_pending,
++            dev->global_bo_map->dynamic_rendering_fence,
++            &dev->dynamic_rendering_fence, &cmd_buffer);
+          if (result != VK_SUCCESS)
+             return result;
+ 
+@@ -188,6 +295,9 @@ tu_insert_dynamic_cmdbufs(struct tu_device *dev,
+           * for tu_cmd_render().
+           */
+          tu_restore_suspended_pass(cmd_buffer, old_cmds[i]);
++
++         /* The chain may read what was written in front of it. */
++         tu_ubwc_add_writes(cmd_buffer, old_cmds[i]);
+          FALLTHROUGH;
+       }
+       case SR_IN_PRE_CHAIN:
+diff --git a/src/freedreno/vulkan/tu_dynamic_rendering.h b/src/freedreno/vulkan/tu_dynamic_rendering.h
+index 504a726..8412f03 100644
+--- a/src/freedreno/vulkan/tu_dynamic_rendering.h
++++ b/src/freedreno/vulkan/tu_dynamic_rendering.h
+@@ -21,6 +21,11 @@ VkResult tu_init_dynamic_rendering(struct tu_device *dev);
+ 
+ void tu_destroy_dynamic_rendering(struct tu_device *dev);
+ 
++VkResult
++tu_insert_ubwc_cmdbufs(struct tu_device *dev,
++                       struct tu_cmd_buffer ***cmds_ptr,
++                       uint32_t *size);
++
+ VkResult tu_insert_dynamic_cmdbufs(struct tu_device *dev,
+                                    struct tu_cmd_buffer ***cmds_ptr,
+                                    uint32_t *size);
+diff --git a/src/freedreno/vulkan/tu_event.cc b/src/freedreno/vulkan/tu_event.cc
+index 79e87ba..9f54e68 100644
+--- a/src/freedreno/vulkan/tu_event.cc
++++ b/src/freedreno/vulkan/tu_event.cc
+@@ -184,6 +184,8 @@ tu_CmdWaitEvents2(VkCommandBuffer commandBuffer,
+       if (pDependencyInfos[i].dependencyFlags &
+           VK_DEPENDENCY_ASYMMETRIC_EVENT_BIT_KHR)
+          tu_barrier(cmd, 1, &pDependencyInfos[i], false);
++
++      tu_ubwc_barrier(cmd, &pDependencyInfos[i]);
+    }
+ }
+ TU_GENX(tu_CmdWaitEvents2);
+diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
+index 2fbcfc4..5b06d08 100644
+--- a/src/freedreno/vulkan/tu_image.cc
++++ b/src/freedreno/vulkan/tu_image.cc
+@@ -14,6 +14,8 @@
+ #include "util/format/u_format.h"
+ #include "util/u_atomic.h"
+ #include "util/u_debug.h"
++#define XXH_INLINE_ALL
++#include "util/xxhash.h"
+ #include "vk_android.h"
+ #include "vk_debug_utils.h"
+ #include "vk_util.h"
+@@ -169,10 +171,140 @@ tu_cs_image_flag_ref(struct tu_cs *cs, const struct fdl6_view *iview, uint32_t l
+    tu_cs_emit(cs, iview->FLAG_BUFFER_PITCH);
+ }
+ 
++/* Images with UBWC incompatible formats in their list of view formats are
++ * common in emulators and compatibility layers, which can not know how the game
++ * uses an image, and views that need such a format are rare. So such an image
++ * starts out compressed, and a descriptor or render pass that uses one of these
++ * views demotes it, for good:
++ *
++ * - The GPU decompresses it in place, and marks every block in the flag buffer
++ *   as not compressed. Descriptors that were written before stay valid.
++ * - Everything recorded from then on writes it without UBWC, which leaves the
++ *   flag buffer alone.
++ * - Compressed writes that were recorded before are in tu_cmd_buffer's
++ *   ubwc_writes, and are followed by a decompression when they were
++ *   overtaken: later in the same command buffer, or after it in the submit.
++ *   What was already submitted is decompressed in front of the next submit.
++ *
++ * Storage descriptors demote too: the shader would compress what it writes, and
++ * the descriptor can't be changed later. The next image that is created the same
++ * way is not compressed to begin with.
++ */
++static void
++tu_image_demote_locked(struct tu_device *device, struct tu_image *image)
++{
++   if (p_atomic_read(&image->ubwc_demoted))
++      return;
++
++   perf_debug(device, "Decompressing %dx%d %s image for a view with an incompatible format",
++              image->vk.extent.width, image->vk.extent.height,
++              util_format_name(vk_format_to_pipe_format(image->vk.format)));
++   p_atomic_set(&device->ubwc_demoted_keys[image->ubwc_key % ARRAY_SIZE(device->ubwc_demoted_keys)],
++                image->ubwc_key);
++   list_del(&image->ubwc_link);
++   p_atomic_set(&image->ubwc_demoted, 1);
++   if (p_atomic_read(&image->ubwc_touched))
++      util_dynarray_append(&device->ubwc_demote_pending, image);
++   /* Only now, so that whoever sees the count or done also sees the rest. */
++   p_atomic_inc(&device->ubwc_demote_count);
++   p_atomic_set(&image->ubwc_demote_done, 1);
++}
++
++void
++tu_image_demote(struct tu_image *image)
++{
++   if (tu_image_is_demoted(image))
++      return;
++
++   struct tu_device *device =
++      container_of(image->vk.base.device, struct tu_device, vk);
++
++   mtx_lock(&device->ubwc_mutex);
++   tu_image_demote_locked(device, image);
++   mtx_unlock(&device->ubwc_mutex);
++}
++
++/* Descriptors that may be written after the commands that use them were recorded
++ * come too late for all of this. So there is no compression for demotable images
++ * from the first descriptor set layout on that allows it. No command that was
++ * recorded before can use one of its sets.
++ */
++void
++tu_device_set_late_descriptors(struct tu_device *device)
++{
++   if (p_atomic_read(&device->ubwc_late_descriptors))
++      return;
++
++   mtx_lock(&device->ubwc_mutex);
++   list_for_each_entry_safe (struct tu_image, image, &device->ubwc_images, ubwc_link)
++      tu_image_demote_locked(device, image);
++   p_atomic_set(&device->ubwc_late_descriptors, true);
++   mtx_unlock(&device->ubwc_mutex);
++}
++
++/* Whether the image can be compressed until a view needs it not to be. */
++static bool
++tu_image_is_demotable(struct tu_device *device,
++                      const struct tu_image *image,
++                      const VkImageCreateInfo *info,
++                      uint64_t modifier,
++                      const VkSubresourceLayout *plane_layouts)
++{
++   const enum pipe_format format = vk_format_to_pipe_format(image->vk.format);
++
++   return device->physical_device->info->props.ubwc_demotable &&
++          !device->physical_device->info->props.ubwc_all_formats_compatible &&
++          modifier == DRM_FORMAT_MOD_INVALID && !plane_layouts &&
++          !image->vk.external_handle_types &&
++          info->samples == VK_SAMPLE_COUNT_1_BIT &&
++          vk_format_get_plane_count(image->vk.format) == 1 &&
++          /* R8G8 is tiled in another way than other formats of its size */
++          util_format_get_blocksize(format) >= 4 &&
++          /* The CCU stores swapped formats in another order than a view with a
++           * different format expects.
++           */
++          fd6_color_swap(format, TILE6_LINEAR, false) == WZYX &&
++          /* The attachment could be read with another format in its pass. */
++          !(info->usage & VK_IMAGE_USAGE_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT) &&
++          !(info->flags & (VK_IMAGE_CREATE_ALIAS_BIT |
++                           VK_IMAGE_CREATE_SPARSE_BINDING_BIT |
++                           VK_IMAGE_CREATE_PROTECTED_BIT |
++                           VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT |
++                           VK_IMAGE_CREATE_MULTISAMPLED_RENDER_TO_SINGLE_SAMPLED_BIT_EXT)) &&
++          !(image->vk.compr_flags & VK_IMAGE_COMPRESSION_DISABLED_EXT) &&
++          !TU_DEBUG(NOUBWC);
++}
++
++static uint64_t
++tu_image_ubwc_key(const VkImageCreateInfo *info)
++{
++   const uint32_t key[] = {
++      info->flags, info->imageType, info->format, info->extent.width,
++      info->extent.height, info->extent.depth, info->mipLevels,
++      info->arrayLayers, info->usage,
++   };
++   return XXH64(key, sizeof(key), 0) | 1; /* 0 is an empty slot */
++}
++
++static void
++tu_image_view_init_ubwc(struct tu_device *device,
++                        struct tu_image_view *iview,
++                        const VkImageViewCreateInfo *pCreateInfo,
++                        bool raw);
++
+ void
+ tu_image_view_init(struct tu_device *device,
+                    struct tu_image_view *iview,
+                    const VkImageViewCreateInfo *pCreateInfo)
++{
++   tu_image_view_init_ubwc(device, iview, pCreateInfo, false);
++}
++
++static void
++tu_image_view_init_ubwc(struct tu_device *device,
++                        struct tu_image_view *iview,
++                        const VkImageViewCreateInfo *pCreateInfo,
++                        bool raw)
+ {
+    VK_FROM_HANDLE(tu_image, image, pCreateInfo->image);
+    const VkImageSubresourceRange *range = &pCreateInfo->subresourceRange;
+@@ -194,6 +326,25 @@ tu_image_view_init(struct tu_device *device,
+ 
+    layouts[0] = &image->layout[tu6_plane_index(image->vk.format, aspect_mask)];
+ 
++   struct fdl_layout raw_layout;
++   iview->raw = NULL;
++   iview->foreign = false;
++   iview->swapped = false;
++   if (image->ubwc_demotable) {
++      const VkFormat formats[] = { image->vk.format, iview->vk.format };
++      const VkImageFormatListCreateInfo pair = {
++         .viewFormatCount = 2,
++         .pViewFormats = formats,
++      };
++      iview->foreign = formats[0] != formats[1] &&
++         !tu6_mutable_format_list_ubwc_compatible(device->physical_device->info, &pair);
++      if (raw || iview->foreign || tu_image_is_demoted(image)) {
++         raw_layout = image->layout[0];
++         raw_layout.ubwc = false;
++         layouts[0] = &raw_layout;
++      }
++   }
++
+    enum pipe_format format;
+    if (iview->vk.format == VK_FORMAT_D32_SFLOAT_S8_UINT)
+       format = tu_aspects_to_plane(iview->vk.format, aspect_mask);
+@@ -284,6 +435,14 @@ tu_image_view_init(struct tu_device *device,
+ 
+    TU_CALLX(device, fdl6_view_init)(&iview->view, layouts, &args, device->use_z24uint_s8uint);
+ 
++   if (iview->foreign) {
++      const enum a3xx_color_swap swap = fd6_color_swap(args.format, TILE6_LINEAR, false);
++      iview->swapped = swap != WZYX;
++      /* The TP does apply it in tiled images. */
++      tu_desc_set_swap<A7XX>(iview->view.descriptor, swap);
++      tu_desc_set_swap<A7XX>(iview->view.storage_descriptor, swap);
++   }
++
+    if (image->vk.format == VK_FORMAT_D32_SFLOAT_S8_UINT) {
+       VkImageAspectFlags other_aspect =
+          (aspect_mask & VK_IMAGE_ASPECT_DEPTH_BIT) ?
+@@ -657,11 +816,16 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+                                                    fmt_list)) {
+          bool mutable_ubwc_fc = device->physical_device->info->props.ubwc_all_formats_compatible;
+ 
++         image->ubwc_demotable = ubwc_enabled &&
++            tu_image_is_demotable(device, image, pCreateInfo, modifier, plane_layouts);
++
+          /* NV12 uses a special compression scheme for the Y channel which
+           * doesn't support reinterpretation. We have to fall back to linear
+           * always.
+           */
+-         if (pCreateInfo->format == VK_FORMAT_G8_B8R8_2PLANE_420_UNORM) {
++         if (image->ubwc_demotable) {
++            image->ubwc_key = tu_image_ubwc_key(pCreateInfo);
++         } else if (pCreateInfo->format == VK_FORMAT_G8_B8R8_2PLANE_420_UNORM) {
+             if (ubwc_enabled) {
+                perf_debug(
+                   device,
+@@ -875,6 +1039,10 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+              layout->mip_tail_first_lod == 0);
+    }
+ 
++   /* Images that are too narrow for tiling became linear above. */
++   if (!image->layout[0].ubwc)
++      image->ubwc_demotable = false;
++
+    image->max_tile_w_constraint_fdm = ~0;
+    image->max_tile_h_constraint_fdm = ~0;
+ 
+@@ -1128,6 +1296,19 @@ tu_CreateImage(VkDevice _device,
+                          __ATOMIC_RELEASE);
+    }
+ 
++   if (image->ubwc_demotable) {
++      mtx_lock(&device->ubwc_mutex);
++      if (device->ubwc_late_descriptors ||
++          p_atomic_read(&device->ubwc_demoted_keys[image->ubwc_key % ARRAY_SIZE(device->ubwc_demoted_keys)]) ==
++          image->ubwc_key) {
++         image->ubwc_never_compressed = true;
++         image->ubwc_demoted = image->ubwc_demote_done = 1;
++      } else {
++         list_add(&image->ubwc_link, &device->ubwc_images);
++      }
++      mtx_unlock(&device->ubwc_mutex);
++   }
++
+    *pImage = tu_image_to_handle(image);
+ 
+    return VK_SUCCESS;
+@@ -1168,6 +1349,28 @@ tu_DestroyImage(VkDevice _device,
+                                 image->iova, image->total_size,
+                                 VK_DEVICE_ADDRESS_BINDING_TYPE_UNBIND_EXT);
+ 
++   if (image->ubwc_demotable) {
++      mtx_lock(&device->ubwc_mutex);
++      util_dynarray_delete_unordered(&device->ubwc_demote_pending,
++                                     struct tu_image *, image);
++      if (!image->ubwc_demoted)
++         list_del(&image->ubwc_link);
++      const uint32_t fence = image->ubwc_fence;
++      mtx_unlock(&device->ubwc_mutex);
++
++      /* The decompression in front of a submit is not something the
++       * application knows about, and could wait for. It takes no longer than
++       * the GPU needs to get there, unless that submit waits for a semaphore.
++       */
++      const int64_t timeout = os_time_get_nano() + 1000000000ll;
++      while (fence && (int32_t) (device->global_bo_map->ubwc_fence - fence) < 0 &&
++             os_time_get_nano() < timeout)
++         os_time_sleep(100);
++
++      if (image->ubwc_bo)
++         tu_bo_finish(device, image->ubwc_bo);
++   }
++
+    vk_image_destroy(&device->vk, pAllocator, &image->vk);
+ }
+ 
+@@ -1206,6 +1409,8 @@ tu_image_bind(struct tu_device *device,
+    image->mem = mem;
+    image->mem_offset = offset;
+    image->iova = mem->iova + offset;
++   if (image->ubwc_demotable)
++      image->ubwc_bo = tu_bo_get_ref(mem->bo);
+ 
+    if (image->vk.usage & (VK_IMAGE_USAGE_FRAGMENT_DENSITY_MAP_BIT_EXT |
+                           VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT)) {
+@@ -1625,14 +1830,20 @@ tu_CreateImageView(VkDevice _device,
+                    VkImageView *pView)
+ {
+    VK_FROM_HANDLE(tu_device, device, _device);
++   VK_FROM_HANDLE(tu_image, image, pCreateInfo->image);
+    struct tu_image_view *view;
+ 
+    view = static_cast<struct tu_image_view *>(vk_object_alloc(
+-      &device->vk, pAllocator, sizeof(*view), VK_OBJECT_TYPE_IMAGE_VIEW));
++      &device->vk, pAllocator, sizeof(*view) * (image->ubwc_demotable ? 2 : 1),
++      VK_OBJECT_TYPE_IMAGE_VIEW));
+    if (view == NULL)
+       return vk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
+ 
+    tu_image_view_init(device, view, pCreateInfo);
++   if (view->view.ubwc_enabled && image->ubwc_demotable) {
++      tu_image_view_init_ubwc(device, view + 1, pCreateInfo, true);
++      view->raw = view + 1;
++   }
+ 
+    *pView = tu_image_view_to_handle(view);
+ 
+diff --git a/src/freedreno/vulkan/tu_image.h b/src/freedreno/vulkan/tu_image.h
+index 942cdfc..581f812 100644
+--- a/src/freedreno/vulkan/tu_image.h
++++ b/src/freedreno/vulkan/tu_image.h
+@@ -49,6 +49,19 @@ struct tu_image
+     * appear on an image that reaches a render pass.
+     */
+    uint64_t id;
++
++   /* Formats that are not UBWC compatible may view this compressed image, see
++    * tu_image_demote(). The words are atomics.
++    */
++   bool ubwc_demotable;
++   bool ubwc_never_compressed; /* demoted when it was created */
++   uint32_t ubwc_demoted;
++   uint32_t ubwc_demote_done; /* and everybody can know about it */
++   uint32_t ubwc_touched; /* some command may have compressed the image */
++   struct list_head ubwc_link;
++   struct tu_bo *ubwc_bo; /* a reference, the memory may be freed first */
++   uint32_t ubwc_fence;
++   uint64_t ubwc_key;
+ };
+ VK_DEFINE_NONDISP_HANDLE_CASTS(tu_image, vk.base, VkImage, VK_OBJECT_TYPE_IMAGE)
+ 
+@@ -93,6 +106,14 @@ struct tu_image_view
+    struct fdl6_view *view_stencil;
+ 
+    unsigned char swizzle[4];
++
++   /* Only for views of an image with ubwc_demotable. A foreign view has a
++    * format that can't read the compressed data. If that format has a swap,
++    * the CCU, which ignores swaps in tiled images, writes it in the wrong
++    * order. The other views have a second one without UBWC.
++    */
++   bool foreign, swapped;
++   struct tu_image_view *raw;
+ };
+ VK_DEFINE_NONDISP_HANDLE_CASTS(tu_image_view, vk.base, VkImageView,
+                                VK_OBJECT_TYPE_IMAGE_VIEW);
+@@ -106,6 +127,19 @@ tu_image_view_fdl_view(const struct tu_image_view *iview, bool stencil)
+    return stencil ? iview->view_stencil : iview->view_depth;
+ }
+ 
++void
++tu_image_demote(struct tu_image *image);
++
++/* Whether commands that are recorded now leave the image uncompressed. */
++static inline bool
++tu_image_is_demoted(const struct tu_image *image)
++{
++   return p_atomic_read(&image->ubwc_demote_done);
++}
++
++void
++tu_device_set_late_descriptors(struct tu_device *device);
++
+ void
+ tu_image_view_init(struct tu_device *device,
+                    struct tu_image_view *iview,
+diff --git a/src/freedreno/vulkan/tu_pass.cc b/src/freedreno/vulkan/tu_pass.cc
+index c1522ed..8339c8e 100644
+--- a/src/freedreno/vulkan/tu_pass.cc
++++ b/src/freedreno/vulkan/tu_pass.cc
+@@ -1103,6 +1103,8 @@ tu_init_renderpass_attachment(struct tu_device *device,
+                               VkSampleCountFlagBits samples)
+ {
+    att->format = pAttachment->format;
++   att->initial_undefined = pAttachment->initialLayout == VK_IMAGE_LAYOUT_UNDEFINED ||
++                            pAttachment->initialLayout == VK_IMAGE_LAYOUT_ZERO_INITIALIZED_EXT;
+    att->samples = samples;
+    /* for d32s8, cpp is for the depth image, and
+     * att->samples will be used as the cpp for the stencil image
+diff --git a/src/freedreno/vulkan/tu_pass.h b/src/freedreno/vulkan/tu_pass.h
+index dceebd5..a7997e7 100644
+--- a/src/freedreno/vulkan/tu_pass.h
++++ b/src/freedreno/vulkan/tu_pass.h
+@@ -107,6 +107,7 @@ struct tu_render_pass_attachment
+    VkSampleCountFlagBits samples;
+    uint32_t cpp;
+    VkImageAspectFlags clear_mask;
++   bool initial_undefined;
+ 
+    /* All views that are used with the attachment in all subpasses. Used to
+     * determine which views to apply loadOp/storeOp to.
+diff --git a/src/freedreno/vulkan/tu_queue.cc b/src/freedreno/vulkan/tu_queue.cc
+index 87f9195..76a58c4 100644
+--- a/src/freedreno/vulkan/tu_queue.cc
++++ b/src/freedreno/vulkan/tu_queue.cc
+@@ -444,8 +444,22 @@ queue_submit(struct vk_queue *_queue, struct vk_queue_submit *vk_submit)
+ 
+    VkResult result =
+       tu_insert_dynamic_cmdbufs(device, &cmd_buffers, &cmdbuf_count);
+-   if (result != VK_SUCCESS)
++   if (result != VK_SUCCESS) {
++      mtx_unlock(&device->submit_mutex);
+       return result;
++   }
++
++   struct tu_cmd_buffer **dynamic_cmd_buffers = cmd_buffers;
++   result = tu_insert_ubwc_cmdbufs(device, &cmd_buffers, &cmdbuf_count);
++   if (cmd_buffers != dynamic_cmd_buffers &&
++       dynamic_cmd_buffers != reinterpret_cast<struct tu_cmd_buffer **>(vk_submit->command_buffers))
++      vk_free(&device->vk.alloc, dynamic_cmd_buffers);
++   if (result != VK_SUCCESS) {
++      mtx_unlock(&device->submit_mutex);
++      if (cmd_buffers != reinterpret_cast<struct tu_cmd_buffer **>(vk_submit->command_buffers))
++         vk_free(&device->vk.alloc, cmd_buffers);
++      return result;
++   }
+ 
+    bool has_trace_points = false;
+    static_assert(offsetof(struct tu_cmd_buffer, vk) == 0,

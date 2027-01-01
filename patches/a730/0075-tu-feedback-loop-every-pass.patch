@@ -1,0 +1,46 @@
+From: chendo24 <chendo24@users.noreply.github.com>
+Subject: [PATCH] tu: honor persistent attachment feedback loop mask in every render pass
+
+The dynamic attachment feedback-loop mask outlives a render pass while
+cmd->state.rp.disable_gmem is cleared on every new pass, and setting the same
+mask again does not mark the dynamic state dirty. Without checking the mask
+directly, a subsequent render pass could render into GMEM while its shader
+sampled the stale image in SYSMEM.
+
+Found by chendo24 (Turnip Duo, MIT); ported via davdxpx/peanuts-turnip
+(20-nvn-correctness/0003-feedback-loop-every-pass.patch) and adapted for
+tu_cpu_hotpath_a730 dyn_dirty.
+---
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index bb58de8..4924f47 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -9358,17 +9358,17 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+       tu6_build_depth_plane_z_mode<CHIP>(cmd, &cs);
+    }
+ 
+-   if (dyn_dirty && BITSET_TEST(cmd->vk.dynamic_graphics_state.dirty,
+-                                MESA_VK_DYNAMIC_ATTACHMENT_FEEDBACK_LOOP_ENABLE)) {
+-      if (cmd->vk.dynamic_graphics_state.feedback_loops &&
+-          !cmd->state.rp.disable_gmem) {
+-         perf_debug(
+-            cmd->device,
+-            "Disabling gmem due to VK_EXT_attachment_feedback_loop_layout");
+-         cmd->state.rp.disable_gmem = true;
+-         cmd->state.rp.force_render_mode_reason =
+-            "MESA_VK_DYNAMIC_ATTACHMENT_FEEDBACK_LOOP_ENABLE";
+-      }
++   /* The feedback-loop mask outlives a render pass while disable_gmem resets
++    * each pass, and re-setting the same mask does not re-dirty the state.
++    */
++   if (unlikely(cmd->vk.dynamic_graphics_state.feedback_loops) &&
++       !cmd->state.rp.disable_gmem) {
++      perf_debug(
++         cmd->device,
++         "Disabling gmem due to VK_EXT_attachment_feedback_loop_layout");
++      cmd->state.rp.disable_gmem = true;
++      cmd->state.rp.force_render_mode_reason =
++         "MESA_VK_DYNAMIC_ATTACHMENT_FEEDBACK_LOOP_ENABLE";
+    }
+ 
+    if (dirty & TU_CMD_DIRTY_SHADER_CONSTS)

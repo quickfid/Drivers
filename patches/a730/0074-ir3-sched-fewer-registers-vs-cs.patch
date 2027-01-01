@@ -1,0 +1,63 @@
+From: davdxpx <davdxpx@users.noreply.github.com>
+Subject: [PATCH] ir3/sched: prioritize register-pressure reduction in non-FS shaders
+
+Track running register liveness per block and prefer instructions that reduce
+pressure once live count reaches 32 scalar registers (8 vec4) in non-fragment
+shaders (VS/CS/GS/TES/TCS), improving Wave128 occupancy and reducing spills.
+Fragment shaders are strictly excluded to avoid FS scheduling regressions.
+
+From davdxpx/peanuts-turnip (40-ir3-compiler/0001-ir3-fewer-registers-vs-cs.patch, GPL-3.0-only).
+---
+diff --git a/src/freedreno/ir3/ir3_sched.c b/src/freedreno/ir3/ir3_sched.c
+index 303bb0c..51e7371 100644
+--- a/src/freedreno/ir3/ir3_sched.c
++++ b/src/freedreno/ir3/ir3_sched.c
+@@ -90,6 +90,7 @@ struct ir3_sched_ctx {
+ 
+    int remaining_kills;
+    int remaining_tex;
++   int live;
+ 
+    unsigned visit_gen;
+ 
+@@ -163,6 +164,7 @@ struct ir3_sched_node {
+ #define foreach_sched_node(__n, __list)                                        \
+    list_for_each_entry (struct ir3_sched_node, __n, __list, dag.link)
+ 
++static int live_effect(struct ir3_instruction *instr);
+ static void sched_node_init(struct ir3_sched_ctx *ctx,
+                             struct ir3_instruction *instr);
+ static void sched_node_add_dep(struct ir3_sched_ctx *ctx,
+@@ -332,6 +334,9 @@ schedule(struct ir3_sched_ctx *ctx, struct ir3_instruction *instr)
+     */
+    list_delinit(&instr->node);
+ 
++   if (ctx->block->shader->type != MESA_SHADER_FRAGMENT)
++      ctx->live += live_effect(instr);
++
+    if (writes_addr0(instr)) {
+       if (ctx->addr0) {
+          split_addr(ctx, &ctx->addr0, ctx->ir->a0_users,
+@@ -995,6 +1000,14 @@ choose_instr(struct ir3_sched_ctx *ctx, struct ir3_sched_notes *notes)
+    if (chosen)
+       return chosen->instr;
+ 
++   /* Meta instructions and splits stay first: they end the life of vectors. */
++   if (ctx->live >= 8 * 4 &&
++       ctx->block->shader->type != MESA_SHADER_FRAGMENT) {
++      chosen = choose_instr_dec(ctx, notes, false);
++      if (chosen)
++         return chosen->instr;
++   }
++
+    chosen = choose_instr_dec(ctx, notes, true);
+    if (chosen)
+       return chosen->instr;
+@@ -1280,6 +1293,7 @@ sched_block(struct ir3_sched_ctx *ctx, struct ir3_block *block)
+ 
+    ctx->remaining_kills = 0;
+    ctx->remaining_tex = 0;
++   ctx->live = 0;
+    foreach_instr_safe (instr, &ctx->unscheduled_list) {
+       if (is_kill_or_demote(instr))
+          ctx->remaining_kills++;
