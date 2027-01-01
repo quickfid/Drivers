@@ -1,6 +1,6 @@
 # Turnip A730
 
-👉 **[Download Latest Release — Turnip A730 v1.1.17](https://github.com/quickfid/Drivers/releases/latest)**
+👉 **[Download Latest Release — Turnip A730 v1.1.18](https://github.com/quickfid/Drivers/releases/latest)**
 
 <details open>
 <summary><b>🇷🇺 Русский</b></summary>
@@ -10,18 +10,18 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 ### Главное
 
 - **100% нативная графика (`FP32`):** без урезания точности, отключённых эффектов и спидхаков.
-- **Рекордная скорость CPU/GPU драйвера (`v1.1.17`):** `4.35 Вт` в BotW, `4.92 мс` на Vulkan-вызовы `@ 2 ГГц` (`−8.9%` к `v1.1.16`), `r2g p90 = 27.01 мс` (`−1.02 мс`), `1% Low = 26.85 FPS` (`+1.21 FPS`).
-- **Свежий 0-mismatch 3-игровой PGO:** *BotW* + *Super Mario Odyssey* + *Luigi's Mansion 3* (`24 711` активных счётчиков, `18.68 млрд` срабатываний, `0` устаревших функций).
+- **Новое в `v1.1.18` (`0073`–`0076`):** `UBWC-until-foreign-view` на Adreno 730 (`ubwc_demotable`, интегрировано в быстрые циклы `0072`), empty-FS VPC strip (`0073`), `ir3` VS/CS register-pressure scheduler (`0074`), фикс `feedback_loop` на каждом проходе (`0075`).
+- **Свежий 3-игровой PGO (`v1.1.18`):** *BotW* + *Super Mario Odyssey* + *Luigi's Mansion 3* (`0` устаревших горячих функций).
 - **Чистое питание KGSL (`TU_A730_PWR_CONSTRAINT=2`):** экономичный контекстный режим по умолчанию без конфликтов с `GPU clock floor`.
 
 ### Какой файл выбрать
 
 | Файл | LTO | PGO | Назначение |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.17.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** *(3-игровой PGO, `0` stale)* |
-| **`Turnip-A730-v1.1.17-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.17-noLTO.zip`** | Нет | Да | Запасной с PGO (без Full LTO) |
-| **`Turnip-A730-v1.1.17-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами |
+| **`Turnip-A730-v1.1.18.zip`** | Да | Да | **Основной** для **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** *(3-игровой PGO, `0` stale)* |
+| **`Turnip-A730-v1.1.18-noPGO.zip`** | Да | Нет | **Универсальный** для любых игр и **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.18-noLTO.zip`** | Нет | Да | Запасной с PGO (без Full LTO) |
+| **`Turnip-A730-v1.1.18-noLTO-noPGO.zip`** | Нет | Нет | Базовый запасной вариант со всеми патчами |
 
 > Не поддерживаются: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(нет `ARMv8.5-A`)* и **SD 8 Elite** *(Adreno 830)*.
 
@@ -43,19 +43,17 @@ Vulkan-драйвер **Mesa Turnip** на базе **Mesa `main` (`37685b9c3e`)
 - **Luigi's Mansion 3** *(11 мин vs `v1.0.72`)*: **`3.39 Вт / 70 °C`**, **−45% статтеров** (`11.9` vs `21.5/10м`), **`0` GPU-просадок ≥ 30 мс** (vs `19`), `0.0%` `floor100`, `r2g p90 = 24.00 мс`.
 - **Super Mario Odyssey** *(60 к/с, 10 мин)*: **`60.22 FPS`**, `GPU p50/p90 = 7.80 / 9.50 мс`, **`3.28 Вт / 64 °C`** (`0%` троттлинга).
 
-### Что нового в `v1.1.17`
+### Что нового в `v1.1.18`
 
-- **CPU-энкодер (`0070`–`0072`, Turnip A730):**
-  - `tu_cs` (`0070`): кэш `cur_bo`/`cur_bo_map` в 1-й кэш-линии, POT-выравнивание без `UDIV` в `tu_cs_alloc`/`tu_cs_begin_sub_stream_aligned`, cold/noinline `tu_cs_reserve_space`.
-  - `vk_dynamic_graphics_state_copy` (`0071`): регистровый `src->set`, ранний выход при пустой маске и 5 полусловных масок с `STATIC_ASSERT`.
-  - Прямой `tu_CmdPushDescriptorSetKHR` (`0072`): обход `vk_common` → `CmdPushDescriptorSet2KHR` + вынос инвариантов и NEON `memset` в `tu_update_descriptor_sets`.
-- **Фиксы стабильности и памяти (`0066`–`0069`):** `ir3/opt_jump` subgroup scan `(jp)` (**davdxpx**), null set layout в descriptor buffer (`102f3da1`, **Vamsi Chitta**), weak device pipeline cache (`!47886`, **Artem Peshkov / airidosas252**), защита IB1/IB2 от 4 ГБ rollover + фикс утечек sparse BO (`!47741`, **Danylo Piliaiev**).
-- **База серии `v1.1` (`v1.1.2`–`v1.1.16`):** 1-из-64 backoff и 1-из-1024 zero-syscall автотюнер (`0065`), `kgsl_queue_submit` fast-path, depth-only strip varyings (`0063`), `TILE6_3` для mutable-текстур (`0064`), запечённый `tu_init_hw()` + `5.1 КБ` TLS-кэш тайлинга + 1 КБ LUT `VkFormat` (`0055`–`0062`), Shader Turbo Pack (`0051`–`0054`), `VK_EXT_external_memory_host`, 64К/1М GPU TLB, 4 патча LRZ и `60+` бэкпортов Mesa.
+- **UBWC-until-foreign-view на A730 (`0076`, адаптация `davdxpx / peanuts-turnip`):** включён `ubwc_demotable` для mutable-образов на `a7xx_gen1` + интеграция `tu_resolve_ubwc_iview` во все 3 fast-loop цикла `0072` в `tu_update_descriptor_sets`. В Peanuts Native опционально тестируется через `DM_VK_UBWC_RAWVIEW=0`; в Eden/Citron/Winlator активно из коробки.
+- **Пайплайн и `ir3` (`0073`–`0075`, `davdxpx / peanuts-turnip`):** `0073` empty-FS VPC strip (`fs_never_runs`), `0074` `ir3` VS/CS register-pressure scheduler (`fewer_registers`), `0075` переприменение `feedback_loop` на каждом проходе (`dyn_dirty`).
+- **Обновлённый 3-игровой PGO (`BotW + Mario Odyssey + Luigi's Mansion 3`):** пересобран на `v1.1.18-pgo-gen` с нулевым stale-конфликтом на горячих функциях.
+- **База серии `v1.1` (`v1.1.2`–`v1.1.17`):** CPU-энкодер (`0070`–`0072`), фиксы `0066`–`0069` (`ir3` `is_scan_loop_exit`, descriptor buffer null guard, weak pipeline cache, 32-bit IB1/IB2 + sparse BO), 1-из-64 backoff и 1-из-1024 zero-syscall автотюнер (`0065`), `kgsl_queue_submit` fast-path, depth-only strip varyings (`0063`), `TILE6_3` для mutable-текстур (`0064`), запечённый `tu_init_hw()` + `5.1 КБ` TLS-кэш тайлинга + 1 КБ LUT `VkFormat` (`0055`–`0062`), Shader Turbo Pack (`0051`–`0054`), `VK_EXT_external_memory_host`, 64К/1М GPU TLB, 4 патча LRZ и `60+` бэкпортов Mesa.
 
 ### Установка (Peanuts Native)
 
 1. Скачайте `.zip` (не распаковывая) → **Settings → Graphics → GPU driver → From a file**.
-2. В **Extra environment** ничего прописывать не нужно (`TU_A730_PWR_CONSTRAINT=2` активен по умолчанию; для *Pokémon S/V* опционально `TU_UBO_SUBVEC4_LDC=1`).
+2. В **Extra environment** ничего обязательного прописывать не нужно (`TU_A730_PWR_CONSTRAINT=2` активен по умолчанию; опционально `DM_VK_UBWC_RAWVIEW=0` для активации `0076` в Peanuts Native, `TU_UBO_SUBVEC4_LDC=1` для *Pokémon S/V*).
 3. Оценивайте плавность и потребление со **2-го запуска** (после прогрева кэша пайплайнов).
 
 </details>
@@ -68,18 +66,18 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 ### Highlights
 
 - **100% Native `FP32` Accuracy:** Zero precision downgrades, disabled effects, or visual hacks.
-- **Record Driver CPU & Power (`v1.1.17`):** `4.35 W` in BotW, `4.92 ms` driver Vulkan CPU `@ 2 GHz` (`−8.9%` vs `v1.1.16`), `r2g p90 = 27.01 ms` (`−1.02 ms`), `1% Low = 26.85 FPS` (`+1.21 FPS`).
-- **Fresh 0-Mismatch 3-Game PGO:** *BotW* + *Super Mario Odyssey* + *Luigi's Mansion 3* (`24,711` active counters, `18.68B` total counts, `0` stale functions).
+- **New in `v1.1.18` (`0073`–`0076`):** `UBWC-until-foreign-view` on Adreno 730 (`ubwc_demotable`, wired into `0072` descriptor fast loops), empty-FS VPC strip (`0073`), `ir3` VS/CS register-pressure scheduler (`0074`), per-pass `feedback_loop` re-emit fix (`0075`).
+- **Fresh 3-Game PGO (`v1.1.18`):** *BotW* + *Super Mario Odyssey* + *Luigi's Mansion 3* (`0` stale hot functions).
 - **Clean KGSL Power (`TU_A730_PWR_CONSTRAINT=2`):** Context-only power constraint enabled by default with zero conflict against emulator `GPU clock floor`.
 
 ### File Selection
 
 | File | LTO | PGO | Best For |
 | :--- | :---: | :---: | :--- |
-| **`Turnip-A730-v1.1.17.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** *(3-game PGO, `0` stale)* |
-| **`Turnip-A730-v1.1.17-noPGO.zip`** | Yes | No | **Universal** for any game and **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
-| **`Turnip-A730-v1.1.17-noLTO.zip`** | No | Yes | PGO fallback without Full LTO |
-| **`Turnip-A730-v1.1.17-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
+| **`Turnip-A730-v1.1.18.zip`** | Yes | Yes | **Primary** for **SD 8+ Gen 1 / 8 Gen 1 / 7+ Gen 2** *(3-game PGO, `0` stale)* |
+| **`Turnip-A730-v1.1.18-noPGO.zip`** | Yes | No | **Universal** for any game and **SD 8 Gen 2 / 8 Gen 3 / 8s Gen 3** (Adreno 740 / 750 / 735) |
+| **`Turnip-A730-v1.1.18-noLTO.zip`** | No | Yes | PGO fallback without Full LTO |
+| **`Turnip-A730-v1.1.18-noLTO-noPGO.zip`** | No | No | Clean fallback build with all driver patches |
 
 > Not supported: **SD 888 / 870 / 865 / 855 / 778G / 7 Gen 1** *(no `ARMv8.5-A`)* and **SD 8 Elite** *(Adreno 830)*.
 
@@ -101,19 +99,17 @@ Custom **Mesa Turnip** Vulkan driver based on **Mesa `main` (`37685b9c3e`)** for
 - **Luigi's Mansion 3** *(11m vs `v1.0.72`)*: **`3.39 W / 70 °C`**, **−45% stutters** (`11.9` vs `21.5/10m`), **`0` GPU dips ≥ 30 ms** (vs `19`), `0.0%` `floor100`, `r2g p90 = 24.00 ms`.
 - **Super Mario Odyssey** *(60 fps, 10m)*: **`60.22 FPS`**, `GPU p50/p90 = 7.80 / 9.50 ms`, **`3.28 W / 64 °C`** (`0%` throttling).
 
-### What's New in `v1.1.17`
+### What's New in `v1.1.18`
 
-- **CPU Command Encoder (`0070`–`0072`, Turnip A730):**
-  - `tu_cs` (`0070`): first-cache-line `cur_bo`/`cur_bo_map`, zero-`UDIV` power-of-two alignment in `tu_cs_alloc`/`tu_cs_begin_sub_stream_aligned`, cold/noinline `tu_cs_reserve_space`.
-  - `vk_dynamic_graphics_state_copy` (`0071`): register-cached `src->set`, empty-mask early exit, and 5 half-word guards backed by `STATIC_ASSERT`s.
-  - Direct `tu_CmdPushDescriptorSetKHR` (`0072`): bypasses `vk_common` → `CmdPushDescriptorSet2KHR` wrappers + hoisted invariants and NEON `memset` fast loops in `tu_update_descriptor_sets`.
-- **Stability & Memory Fixes (`0066`–`0069`):** `ir3/opt_jump` subgroup scan `(jp)` (**davdxpx**), null set layout in descriptor buffer (`102f3da1`, **Vamsi Chitta**), weak device pipeline cache (`!47886`, **Artem Peshkov / airidosas252**), 4 GiB IB1/IB2 rollover guard + sparse BO leak fixes (`!47741`, **Danylo Piliaiev**).
-- **`v1.1` Foundation (`v1.1.2`–`v1.1.16`):** 1-in-64 backoff & 1-in-1024 zero-syscall autotuner (`0065`), `kgsl_queue_submit` fast-path, depth-only varying strip (`0063`), `TILE6_3` for mutable images (`0064`), pre-baked `tu_init_hw()` + `5.1 KiB` TLS tiling cache + 1 KiB `VkFormat` LUT (`0055`–`0062`), Shader Turbo Pack (`0051`–`0054`), `VK_EXT_external_memory_host`, 64K/1M GPU TLB, 4 LRZ patches, and `60+` Mesa backports.
+- **UBWC-until-foreign-view on A730 (`0076`, adapted from `davdxpx / peanuts-turnip`):** enables `ubwc_demotable` on `a7xx_gen1` mutable images + wires `tu_resolve_ubwc_iview` across all 3 `0072` descriptor fast loops in `tu_update_descriptor_sets`. Active out-of-the-box in Eden/Citron/Winlator; opt-in via `DM_VK_UBWC_RAWVIEW=0` in Peanuts Native.
+- **Pipeline & `ir3` (`0073`–`0075`, `davdxpx / peanuts-turnip`):** `0073` empty-FS VPC strip (`fs_never_runs`), `0074` `ir3` VS/CS register-pressure scheduler (`fewer_registers`), `0075` per-pass `feedback_loop` re-emit (`dyn_dirty`).
+- **Fresh 3-Game PGO (`BotW + Super Mario Odyssey + Luigi's Mansion 3`):** re-collected on `v1.1.18-pgo-gen` with zero stale hot functions.
+- **`v1.1` Foundation (`v1.1.2`–`v1.1.17`):** CPU command encoder (`0070`–`0072`), stability fixes (`0066`–`0069`: `ir3` `is_scan_loop_exit`, descriptor buffer null guard, weak pipeline cache, 32-bit IB1/IB2 + sparse BO), 1-in-64 backoff & 1-in-1024 zero-syscall autotuner (`0065`), `kgsl_queue_submit` fast-path, depth-only varying strip (`0063`), `TILE6_3` for mutable images (`0064`), pre-baked `tu_init_hw()` + `5.1 KiB` TLS tiling cache + 1 KiB `VkFormat` LUT (`0055`–`0062`), Shader Turbo Pack (`0051`–`0054`), `VK_EXT_external_memory_host`, 64K/1M GPU TLB, 4 LRZ patches, and `60+` Mesa backports.
 
 ### Installation (Peanuts Native)
 
 1. Download the `.zip` (do not extract) → **Settings → Graphics → GPU driver → From a file**.
-2. No extra environment variables required (`TU_A730_PWR_CONSTRAINT=2` is active by default; optional `TU_UBO_SUBVEC4_LDC=1` for *Pokémon S/V*).
+2. No mandatory extra environment variables (`TU_A730_PWR_CONSTRAINT=2` is active by default; optional `DM_VK_UBWC_RAWVIEW=0` to enable `0076` in Peanuts Native, `TU_UBO_SUBVEC4_LDC=1` for *Pokémon S/V*).
 3. Judge smoothness and power draw from the **2nd launch onward** (after pipeline cache warmup).
 
 </details>
